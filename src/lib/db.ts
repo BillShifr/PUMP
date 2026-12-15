@@ -3,7 +3,6 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 pg.types.setTypeParser(1082, (value) => value);
-import { hashPassword } from "./passwords";
 import { DEMO_ORG } from "./ferzl/fixture";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
@@ -13,12 +12,6 @@ const cache = globalThis as unknown as {
   dbLocal?: Promise<PGlite>;
   ferzlReady?: Promise<void>;
 };
-
-const DEMO_USERS = [
-  ["admin", "Klinika-Admin-1", "Администратор поликлиники", "admin"],
-  ["registrar", "Klinika-Reg-1", "Регистратура", "operator"],
-  ["viewer", "Klinika-View-1", "Просмотр прикрепления", "viewer"],
-] as const;
 
 export async function query<T extends Record<string, unknown> = Record<string, unknown>>(
   text: string,
@@ -94,18 +87,4 @@ async function seedOrganization(): Promise<void> {
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [orgId, DEMO_ORG.name, DEMO_ORG.moCode, DEMO_ORG.moOid, DEMO_ORG.ogrn, DEMO_ORG.okato, DEMO_ORG.branchId],
   );
-  for (const [login, password, fullName, role] of DEMO_USERS) {
-    await query(
-      `INSERT INTO users (id, organization_id, login, password_hash, full_name, role)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [crypto.randomUUID(), orgId, login, hashPassword(password), fullName, role],
-    );
-  }
 }
-
-export const DEMO_PASSWORD_NOTE = DEMO_USERS.map(([login, password, fullName, role]) => ({
-  login,
-  password,
-  fullName,
-  role,
-}));

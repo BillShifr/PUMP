@@ -67,6 +67,39 @@ export async function login(loginName: string, password: string): Promise<{
   };
 }
 
+export async function needsSetup(): Promise<boolean> {
+  await ensureDb();
+  const row = await one<{ n: string }>("SELECT count(*)::text AS n FROM users");
+  return Number(row?.n ?? 0) === 0;
+}
+
+export async function createFirstAdmin(input: {
+  login: string;
+  password: string;
+  fullName: string;
+}): Promise<{ token: string; user: SessionUser }> {
+  await ensureDb();
+  const loginName = input.login.trim();
+  const fullName = input.fullName.trim();
+  if (!/^[a-zA-Z0-9._-]{3,40}$/.test(loginName)) {
+    throw new HttpError(400, "Логин: 3–40 символов, латиница, цифры, точка, дефис.");
+  }
+  if (input.password.length < 8) throw new HttpError(400, "Пароль не короче 8 символов.");
+  if (fullName.length < 3) throw new HttpError(400, "Укажите ФИО.");
+  const org = await one<{ id: string }>("SELECT id FROM organizations LIMIT 1");
+  if (!org) throw new HttpError(500, "Организация не найдена.");
+  const inserted = await one<{ id: string }>(
+    `INSERT INTO users (id, organization_id, login, password_hash, full_name, role)
+     SELECT $1, $2, $3, $4, $5, 'admin'
+     WHERE NOT EXISTS (SELECT 1 FROM users)
+     RETURNING id`,
+    [crypto.randomUUID(), org.id, loginName, hashPassword(input.password), fullName],
+  );
+  if (!inserted) throw new HttpError(409, "Администратор уже создан. Войдите своим логином.");
+  await seedDemoIfEmpty();
+  return login(loginName, input.password);
+}
+
 export async function logout(token: string | undefined): Promise<void> {
   await ensureDb();
   if (!token) return;
@@ -115,15 +148,16 @@ async function organization(id: string): Promise<OrgRow> {
 export async function seedDemoIfEmpty(): Promise<void> {
   const count = await one<{ n: string }>("SELECT count(*)::text AS n FROM pulls");
   if (count && count.n !== "0") return;
-  const admin = await one<{ id: string; organization_id: string }>(
-    "SELECT id, organization_id FROM users WHERE login = 'admin'",
+  const admin = await one<{ id: string; organization_id: string; login: string; full_name: string }>(
+    `SELECT id, organization_id, login, full_name FROM users
+     WHERE role = 'admin' ORDER BY created_at LIMIT 1`,
   );
   if (!admin) return;
   await runPull(
     {
       id: admin.id,
-      login: "admin",
-      fullName: "Администратор поликлиники",
+      login: admin.login,
+      fullName: admin.full_name,
       role: "admin",
       organizationId: admin.organization_id,
     },

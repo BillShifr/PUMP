@@ -59,9 +59,9 @@ test("csv из zip в windows-1251", () => {
 });
 
 test("пароль сотрудника не хранится открытым текстом", () => {
-  const stored = hashPassword("Klinika-Reg-1");
-  assert.equal(stored.includes("Klinika-Reg-1"), false);
-  assert.equal(verifyPassword("Klinika-Reg-1", stored), true);
+  const stored = hashPassword("phrase-for-hash");
+  assert.equal(stored.includes("phrase-for-hash"), false);
+  assert.equal(verifyPassword("phrase-for-hash", stored), true);
   assert.equal(verifyPassword("wrong-pass", stored), false);
 });
 
