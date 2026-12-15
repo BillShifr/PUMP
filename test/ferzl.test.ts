@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync } from "fflate";
+import { iamTokenUrl, personServiceUrl } from "../src/lib/config";
 import { matchesCriteria, periodBefore } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
@@ -13,6 +14,13 @@ import {
   parsePersonCard,
   targetNamespace,
 } from "../src/lib/ferzl/soap";
+
+test("промышленный токен идёт на PD20, а не на PD15", () => {
+  assert.match(iamTokenUrl("prod"), /^https:\/\/auth\.ffoms\.gov\.ru\//);
+  assert.doesNotMatch(iamTokenUrl("prod"), /pd15/);
+  assert.match(personServiceUrl("prod", "24.1.2"), /client-iam\.prod\.pd20\.foms\.gtp/);
+  assert.match(iamTokenUrl("int"), /pd15/);
+});
 
 test("витрина за март запрашивается первым апреля", () => {
   assert.equal(periodBefore("2023-04-01"), "03.2023");

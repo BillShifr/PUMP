@@ -62,7 +62,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
           <div className="mr-2">
             <div className="text-sm font-medium">Реестр ФЕРЗЛ</div>
-            <div className="text-xs text-muted-foreground">поликлиника, учебный контур</div>
+            <div className="text-xs text-muted-foreground">прикрепление и карточки</div>
           </div>
           <nav className="flex flex-wrap gap-1">
             {links.map((link) => (

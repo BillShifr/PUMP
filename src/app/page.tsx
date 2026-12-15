@@ -20,11 +20,25 @@ type Row = {
   periodDate: string | null;
 };
 
+type Pd20 = {
+  connected: boolean;
+  login: string;
+  expiresAt: string | null;
+  tokenUrl: string;
+  soapHost: string;
+};
+
 type Overview = {
   organization: { name: string; moCode: string };
   insured: number;
   attached: number;
-  integration: { mode: string; contour: string; ptuzConfigured: boolean; clientConfigured: boolean };
+  integration: {
+    mode: string;
+    contour: string;
+    ptuzConfigured: boolean;
+    clientConfigured: boolean;
+    pd20?: Pd20;
+  };
 };
 
 export default function HomePage() {
@@ -55,6 +69,13 @@ function Showcase() {
   const [note, setNote] = useState("");
   const [pending, setPending] = useState(false);
   const [scope, setScope] = useState<"all" | string>("all");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [tokenNote, setTokenNote] = useState("");
+  const [tokenError, setTokenError] = useState("");
+  const [tokenPending, setTokenPending] = useState(false);
 
   async function loadRows(pullId?: string) {
     const query = pullId ? `pullId=${encodeURIComponent(pullId)}&limit=100` : "limit=100";
@@ -87,6 +108,41 @@ function Showcase() {
     };
   }, []);
 
+  async function refreshOverview() {
+    const summary = await fetch("/api/overview").then((item) => item.json());
+    if (summary.organization) setOverview(summary);
+  }
+
+  async function connect(event: FormEvent) {
+    event.preventDefault();
+    setTokenPending(true);
+    setTokenError("");
+    setTokenNote("");
+    const response = await fetch("/api/integration/pd20", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientId, clientSecret, username, password }),
+    });
+    const body = await response.json();
+    setPassword("");
+    setClientSecret("");
+    setTokenPending(false);
+    if (!response.ok) {
+      setTokenError(body.error ?? "PD20 не ответил.");
+      return;
+    }
+    const minutes = Math.max(1, Math.round(body.expiresIn / 60));
+    setTokenNote(`PD20 выдал токен для ${body.login}. Действует около ${minutes} мин. Пароль в базу не записан.`);
+    await refreshOverview();
+  }
+
+  async function disconnect() {
+    setTokenError("");
+    await fetch("/api/integration/pd20", { method: "DELETE" });
+    setTokenNote("Токен PD20 сброшен. Поля снова пустые.");
+    await refreshOverview();
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
@@ -113,8 +169,7 @@ function Showcase() {
     setNote(
       `Эта выгрузка: ${body.rowCount} ${plural(body.rowCount, "прикрепление", "прикрепления", "прикреплений")}, карточек ${body.personCount}.`,
     );
-    const summary = await fetch("/api/overview").then((item) => item.json());
-    if (summary.organization) setOverview(summary);
+    await refreshOverview();
     await loadRows(body.id);
   }
 
@@ -124,18 +179,55 @@ function Showcase() {
     await loadRows();
   }
 
-  const live = overview?.integration.mode === "live";
+  const pd20 = overview?.integration.pd20;
 
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-medium">{overview?.organization.name ?? "Витрина прикрепления"}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Помесячная витрина — отдельный метод МО. Уже работающий обмен другой: ТФОМС getPersonData по каждому ЕНП и дате случая, токен берётся телом password grant, без заголовка Basic. Карточка запрашивается в разделе «Застрахованные».
-          Сейчас контур {live ? `боевой, ${overview?.integration.contour === "prod" ? "PD20" : "PD15"}` : "учебный: живой ФЕРЗЛ не вызывается"}.
+          Токен запрашивается у промышленного PD20, не у тестового PD15. Карточка и витрина после входа идут на {pd20?.soapHost ?? "client-iam.prod.pd20.foms.gtp"}.
+          Сейчас {pd20?.connected ? `есть токен PD20 для ${pd20.login}` : "живого токена нет: введите учётные данные ниже"}.
           В массиве {overview?.attached ?? total} прикреплений и {overview?.insured ?? "…"} карточек.
         </p>
       </div>
+      <form className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2" autoComplete="off" onSubmit={connect}>
+        <div className="sm:col-span-2">
+          <h2 className="text-base font-medium">Вход в PD20</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Адрес токена: {pd20?.tokenUrl ?? "https://auth.ffoms.gov.ru/auth/realms/FomsAuth/protocol/openid-connect/token"}.
+            Значения уходят один раз на сервер и в базу не пишутся.
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="client-id">Client ID</Label>
+          <Input id="client-id" name="ferzl-client-id" autoComplete="off" value={clientId} onChange={(event) => setClientId(event.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="client-secret">Client Secret</Label>
+          <Input id="client-secret" name="ferzl-client-secret" type="password" autoComplete="new-password" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="ptuz-login">Логин ПТУЗ</Label>
+          <Input id="ptuz-login" name="ferzl-username" autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="ptuz-password">Пароль ПТУЗ</Label>
+          <Input id="ptuz-password" name="ferzl-password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+        </div>
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <Button type="submit" disabled={tokenPending}>
+            {tokenPending ? "Запрашиваем токен…" : "Получить токен PD20"}
+          </Button>
+          {pd20?.connected ? (
+            <Button type="button" variant="outline" onClick={disconnect}>
+              Сбросить токен
+            </Button>
+          ) : null}
+        </div>
+        {tokenNote ? <p className="text-sm text-muted-foreground sm:col-span-2">{tokenNote}</p> : null}
+        {tokenError ? <p className="text-sm text-destructive sm:col-span-2">{tokenError}</p> : null}
+      </form>
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
         <div className="space-y-1.5">
           <Label htmlFor="dt">Дата витрины</Label>

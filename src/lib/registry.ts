@@ -9,7 +9,7 @@ import {
 } from "./domain";
 import { HttpError } from "./guard";
 import { hashPassword, hashToken, newSessionToken, verifyPassword } from "./passwords";
-import { fetchPerson, pollAttachView, startAttachView } from "./ferzl/client";
+import { fetchPerson, pd20Status, pollAttachView, runtimeConfig, startAttachView } from "./ferzl/client";
 import { parseShowcaseCsv, type ShowcaseRow } from "./ferzl/csv";
 import { findFixture, mockShowcase } from "./ferzl/fixture";
 import type { PersonCard } from "./ferzl/soap";
@@ -411,7 +411,7 @@ async function runPull(
   criteria: Criterion[],
   forceMock: boolean,
 ): Promise<Record<string, unknown>> {
-  const config = appConfig();
+  const config = runtimeConfig();
   const mode = forceMock || config.mode === "mock" ? "mock" : "live";
   const id = crypto.randomUUID();
   const externalRequestId = crypto.randomUUID();
@@ -634,7 +634,7 @@ export async function identify(user: SessionUser, enp: string, dt: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) {
     throw new HttpError(400, "Дата запроса — день случая, в формате ГГГГ-ММ-ДД.");
   }
-  const config = appConfig();
+  const config = runtimeConfig();
   if (config.mode === "mock") {
     const person = findFixture(enp);
     if (!person) throw new HttpError(404, "В учебном контуре такого ЕНП нет.");
@@ -758,7 +758,8 @@ export async function overview(user: SessionUser) {
      ORDER BY finished_at DESC LIMIT 1`,
     [user.organizationId],
   );
-  const config = appConfig();
+  const config = runtimeConfig();
+  const pd20 = pd20Status();
   return {
     organization: {
       name: org.name,
@@ -772,10 +773,11 @@ export async function overview(user: SessionUser) {
     lastPull: last ? mapPull(last) : null,
     integration: {
       mode: config.mode,
-      contour: config.contour,
+      contour: pd20.connected ? "prod" : config.contour,
       apiVersion: config.apiVersion,
       ptuzConfigured: Boolean(config.ptuzLogin && config.ptuzPassword),
       clientConfigured: Boolean(config.clientId && config.clientSecret),
+      pd20,
     },
   };
 }
@@ -837,10 +839,10 @@ export async function createUser(
 }
 
 export async function probeNetwork() {
-  const config = appConfig();
+  const config = runtimeConfig();
   const targets =
-    config.contour === "prod"
-      ? ["ferzl.ffoms.gov.ru:443", "auth.ffoms.gov.ru:443"]
+    config.contour === "prod" || pd20Status().connected
+      ? ["auth.ffoms.gov.ru:443", "client-iam.prod.pd20.foms.gtp:443"]
       : [
           "client-iam.gisoms-customer.test2.pd15.foms.mtp:443",
           "plat-auth.plat-platform.test2.pd15.sol.mtp:443",

@@ -62,8 +62,8 @@ export default function LoginPage() {
         <CardHeader>
           <CardTitle>{mode === "setup" ? "Создайте администратора" : "Вход в реестр"}</CardTitle>
           <CardDescription>
-            Это своя учётная запись поликлиники. ПТУЗ и логины «Атлантико» сюда не подходят: ими сервер
-            ходит в ФЕРЗЛ, а сотрудники их не видят.
+            Это своя учётная запись поликлиники. Client ID, секрет, логин и пароль ПТУЗ вводятся на витрине
+            после входа.
           </CardDescription>
         </CardHeader>
         <CardContent>

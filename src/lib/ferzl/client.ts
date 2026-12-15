@@ -23,13 +23,61 @@ import {
 } from "./soap";
 
 const PERSON_SOAP_ACTION = "http://ffoms.ru/services/tfoms/getLegalRepresentation";
+const PD20_SOAP = "https://client-iam.prod.pd20.foms.gtp";
 const insecureDispatcher = new Agent({ connect: { rejectUnauthorized: false } });
 
 type TokenState = { access: string; refresh: string; exp: number };
 
+type SessionCreds = {
+  clientId: string;
+  clientSecret: string;
+  username: string;
+  password: string;
+};
+
 let tokenState: TokenState | null = null;
+let sessionCreds: SessionCreds | null = null;
 let failedGrants = 0;
 let namespaceCache = "";
+
+export function runtimeConfig(): AppConfig {
+  const config = appConfig();
+  if (!sessionCreds) return config;
+  return {
+    ...config,
+    mode: "live",
+    contour: "prod",
+    clientId: sessionCreds.clientId,
+    clientSecret: sessionCreds.clientSecret,
+    ptuzLogin: sessionCreds.username,
+    ptuzPassword: sessionCreds.password,
+  };
+}
+
+export function pd20Status() {
+  const config = runtimeConfig();
+  const connected = Boolean(sessionCreds && tokenState && tokenState.exp > Date.now());
+  return {
+    connected,
+    login: sessionCreds?.username ?? "",
+    expiresAt: connected && tokenState ? new Date(tokenState.exp).toISOString() : null,
+    tokenUrl: iamTokenUrl("prod"),
+    soapHost: PD20_SOAP,
+    apiVersion: config.apiVersion,
+  };
+}
+
+function moEndpoint(config: AppConfig, service: string): string {
+  if (sessionCreds) return `${PD20_SOAP}/erzl/api/mo/ws/${config.apiVersion}/${service}`;
+  return moServiceUrl(config.contour, config.apiVersion, service);
+}
+
+function personEndpoint(config: AppConfig): string {
+  if (sessionCreds) {
+    return `${PD20_SOAP}/erzl/api/t-foms/integration/ws/${config.apiVersion}/wsdl/mpiPersonInfoServiceWs`;
+  }
+  return personServiceUrl(config.contour, config.apiVersion);
+}
 
 function ferzlFetch(url: string, init: RequestInit): Promise<Response> {
   const options = init as RequestInit & { dispatcher?: Agent };
@@ -64,7 +112,8 @@ async function tokenRequest(config: AppConfig, fields: Record<string, string>): 
         "ПТУЗ отклонена: пароль старше 60 дней, учётная запись отключена. Смените пароль по инструкции ФОМС и остановите повторные попытки.",
       );
     }
-    throw new HttpError(502, `IAM не выдал токен: ${description}`);
+    const code = payload.error || "http";
+    throw new HttpError(502, `IAM не выдал токен (${code}): ${description}`);
   }
   return {
     access: payload.access_token,
@@ -73,12 +122,88 @@ async function tokenRequest(config: AppConfig, fields: Record<string, string>): 
   };
 }
 
-export async function accessToken(config = appConfig()): Promise<string> {
+function grantStopped(): HttpError {
+  return new HttpError(
+    429,
+    "Повторный вход ПТУЗ остановлен. Три ошибки подряд блокируют техническую учётку на 30 минут, и каждая новая попытка продлевает блок.",
+  );
+}
+
+function noteGrantFailure(error: unknown): void {
+  if (!(error instanceof HttpError)) return;
+  if (/ПТУЗ отклонена/.test(error.message)) {
+    failedGrants = 2;
+    return;
+  }
+  if (/\(invalid_grant\)/.test(error.message)) failedGrants += 1;
+}
+
+export async function connectProd(input: {
+  clientId: string;
+  clientSecret: string;
+  username: string;
+  password: string;
+}): Promise<{ expiresIn: number; login: string; tokenUrl: string; soapHost: string }> {
+  const clientId = input.clientId.trim();
+  const clientSecret = input.clientSecret.trim();
+  const username = input.username.trim();
+  const password = input.password.trim();
+  if (!clientId || !clientSecret || !username || !password) {
+    throw new HttpError(400, "Нужны client_id, client_secret, логин и пароль.");
+  }
+  if ([clientId, clientSecret, username, password].some((value) => value.length > 256)) {
+    throw new HttpError(400, "Каждое поле не длиннее 256 символов.");
+  }
+  if (failedGrants >= 2) throw grantStopped();
+  const config: AppConfig = {
+    ...appConfig(),
+    mode: "live",
+    contour: "prod",
+    clientId,
+    clientSecret,
+    ptuzLogin: username,
+    ptuzPassword: password,
+  };
+  try {
+    const state = await tokenRequest(config, {
+      grant_type: "password",
+      username,
+      password,
+    });
+    sessionCreds = { clientId, clientSecret, username, password };
+    tokenState = state;
+    failedGrants = 0;
+    namespaceCache = "";
+    return {
+      expiresIn: Math.max(0, Math.round((state.exp - Date.now()) / 1000)),
+      login: username,
+      tokenUrl: iamTokenUrl("prod"),
+      soapHost: PD20_SOAP,
+    };
+  } catch (error) {
+    noteGrantFailure(error);
+    if (error instanceof HttpError) throw error;
+    const cause = error instanceof Error && "cause" in error && error.cause instanceof Error ? error.cause.message : "";
+    const detail = `${error instanceof Error ? error.message : "сеть"} ${cause}`;
+    if (/ENOTFOUND|EAI_AGAIN|getaddrinfo|Name or service not known/i.test(detail)) {
+      throw new HttpError(
+        502,
+        "Имя auth.ffoms.gov.ru с этой машины не находится. Промышленный PD20 открывается из сети ViPNet. Пароль в ФОМС не отправлялся.",
+      );
+    }
+    throw new HttpError(502, `PD20 не ответил: ${detail.trim()}`);
+  }
+}
+
+export function forgetProd(): void {
+  sessionCreds = null;
+  tokenState = null;
+  namespaceCache = "";
+}
+
+export async function accessToken(config = runtimeConfig()): Promise<string> {
   if (!liveCredentialsReady(config)) {
-    throw new HttpError(
-      409,
-      "Для живого контура нужны FERZL_CLIENT_ID, FERZL_CLIENT_SECRET, FERZL_PTUZ_LOGIN и FERZL_PTUZ_PASSWORD. Пароль ПТУЗ в интерфейс не вводится.",
-    );
+    throw new HttpError(409, "Введите client_id, client_secret, логин и пароль ПТУЗ в форме PD20.");
   }
   if (tokenState && tokenState.exp > Date.now() + 5 * 60_000) return tokenState.access;
   if (tokenState?.refresh) {
@@ -93,20 +218,19 @@ export async function accessToken(config = appConfig()): Promise<string> {
       tokenState = null;
     }
   }
-  if (failedGrants >= 2) {
-    throw new HttpError(
-      429,
-      "Повторный вход ПТУЗ остановлен. Три ошибки подряд блокируют техническую учётку на 30 минут, и каждая новая попытка продлевает блок.",
-    );
+  if (failedGrants >= 2) throw grantStopped();
+  try {
+    tokenState = await tokenRequest(config, {
+      grant_type: "password",
+      username: config.ptuzLogin,
+      password: config.ptuzPassword,
+    });
+    failedGrants = 0;
+    return tokenState.access;
+  } catch (error) {
+    noteGrantFailure(error);
+    throw error;
   }
-  failedGrants += 1;
-  tokenState = await tokenRequest(config, {
-    grant_type: "password",
-    username: config.ptuzLogin,
-    password: config.ptuzPassword,
-  });
-  failedGrants = 0;
-  return tokenState.access;
 }
 
 async function postSoap(
@@ -115,7 +239,7 @@ async function postSoap(
   xml: string,
 ): Promise<{ xml: string; parts: ReturnType<typeof parseMultipart> }> {
   const token = await accessToken(config);
-  const url = moServiceUrl(config.contour, config.apiVersion, service);
+  const url = moEndpoint(config, service);
   const response = await ferzlFetch(url, {
     method: "POST",
     headers: {
@@ -142,7 +266,7 @@ async function postSoap(
 export async function serviceNamespace(config: AppConfig, service: string): Promise<string> {
   if (config.soapNs) return config.soapNs;
   if (namespaceCache) return namespaceCache;
-  const endpoint = moServiceUrl(config.contour, config.apiVersion, service);
+  const endpoint = moEndpoint(config, service);
   const token = await accessToken(config);
   const candidates = [
     `${endpoint}?wsdl`,
@@ -169,7 +293,7 @@ export async function startAttachView(
   externalRequestId: string,
   dt: string,
   criteria: Criterion[],
-  config = appConfig(),
+  config = runtimeConfig(),
 ): Promise<string> {
   const namespace = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
   const xml = buildAttachStart(namespace, externalRequestId, dt, criteria);
@@ -185,7 +309,7 @@ export async function startAttachView(
 export async function pollAttachView(
   externalRequestId: string,
   opToken: string,
-  config = appConfig(),
+  config = runtimeConfig(),
 ): Promise<{ status: string; csv: string | null; error: string }> {
   const namespace = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
   const xml = buildAttachPoll(namespace, externalRequestId, opToken);
@@ -200,11 +324,11 @@ export async function pollAttachView(
 export async function fetchPerson(
   enp: string,
   dt: string,
-  config = appConfig(),
+  config = runtimeConfig(),
 ): Promise<PersonCard> {
   const token = await accessToken(config);
   const xml = buildTfomsPersonData(config.apiVersion, crypto.randomUUID(), enp, dt);
-  const response = await ferzlFetch(personServiceUrl(config.contour, config.apiVersion), {
+  const response = await ferzlFetch(personEndpoint(config), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -227,6 +351,7 @@ export async function fetchPerson(
 }
 
 export function resetTokenCache(): void {
+  sessionCreds = null;
   tokenState = null;
   failedGrants = 0;
   namespaceCache = "";
