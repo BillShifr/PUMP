@@ -9,6 +9,14 @@ export function sessionCookie(request: NextRequest): string | undefined {
   return request.cookies.get(COOKIE)?.value;
 }
 
+export function sessionIsSecure(request?: Request): boolean {
+  if (process.env.FERZL_COOKIE_SECURE === "0") return false;
+  if (process.env.FERZL_COOKIE_SECURE === "1") return true;
+  const proto = request?.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  if (proto === "https") return true;
+  return process.env.NODE_ENV === "production";
+}
+
 export function withSession(response: NextResponse, token: string, secure: boolean): NextResponse {
   response.cookies.set(COOKIE, token, {
     httpOnly: true,
@@ -20,8 +28,14 @@ export function withSession(response: NextResponse, token: string, secure: boole
   return response;
 }
 
-export function clearSession(response: NextResponse): NextResponse {
-  response.cookies.set(COOKIE, "", { httpOnly: true, path: "/", maxAge: 0 });
+export function clearSession(response: NextResponse, secure = false): NextResponse {
+  response.cookies.set(COOKIE, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    maxAge: 0,
+  });
   return response;
 }
 

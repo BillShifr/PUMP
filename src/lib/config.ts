@@ -12,7 +12,6 @@ export type AppConfig = {
   ptuzPassword: string;
   soapNs: string;
   identifyLimit: number;
-  cookieSecure: boolean;
 };
 
 export function appConfig(): AppConfig {
@@ -38,7 +37,6 @@ export function appConfig(): AppConfig {
     ptuzPassword,
     soapNs: process.env.FERZL_SOAP_NS ?? "",
     identifyLimit: Number.isFinite(limit) && limit > 0 ? limit : 200,
-    cookieSecure: process.env.FERZL_COOKIE_SECURE === "1",
   };
 }
 

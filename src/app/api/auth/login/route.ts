@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { appConfig } from "@/lib/config";
 import { HttpError, rejectCrossSite } from "@/lib/guard";
 import { ensureDb } from "@/lib/db";
 import { login } from "@/lib/registry";
-import { withSession } from "@/lib/api";
+import { sessionIsSecure, withSession } from "@/lib/api";
 
 export async function POST(request: NextRequest) {
   const blocked = rejectCrossSite(request);
@@ -15,7 +14,7 @@ export async function POST(request: NextRequest) {
     return withSession(
       NextResponse.json({ user: result.user }),
       result.token,
-      appConfig().cookieSecure,
+      sessionIsSecure(request),
     );
   } catch (error) {
     if (error instanceof HttpError) {
