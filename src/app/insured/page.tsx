@@ -32,6 +32,7 @@ export default function InsuredPage() {
 function InsuredList() {
   const [q, setQ] = useState("");
   const [enp, setEnp] = useState("");
+  const [dt, setDt] = useState(() => new Date().toISOString().slice(0, 10));
   const [items, setItems] = useState<Person[]>([]);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState("");
@@ -69,7 +70,7 @@ function InsuredList() {
     const response = await fetch("/api/insured/identify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enp }),
+      body: JSON.stringify({ enp, dt }),
     });
     const body = await response.json();
     if (!response.ok) {
@@ -86,8 +87,8 @@ function InsuredList() {
       <div>
         <h1 className="text-2xl font-medium">Застрахованные</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {total} карточек. Витрина прикреплений ФИО не отдаёт: имя, полис и ОИП приходят отдельным
-          getPersonData по ЕНП.
+          {total} карточек. Рабочий обмен — getPersonData ТФОМС по ЕНП и дате случая. Из ответа
+          берётся прикрепление со статусом ДПП, в первую очередь терапевтическое.
         </p>
       </div>
       <form
@@ -108,6 +109,7 @@ function InsuredList() {
         </Button>
       </form>
       <form className="flex flex-wrap items-center gap-2" onSubmit={identify}>
+        <Input className="max-w-[11rem]" type="date" value={dt} onChange={(event) => setDt(event.target.value)} />
         <Input
           className="max-w-xs"
           inputMode="numeric"

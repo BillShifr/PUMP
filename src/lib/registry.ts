@@ -3,6 +3,8 @@ import { ensureDb, one, query } from "./db";
 import {
   assertSnapshotDate,
   normalizeCriteria,
+  periodBefore,
+  periodToDate,
   type Criterion,
 } from "./domain";
 import { HttpError } from "./guard";
@@ -352,7 +354,7 @@ async function savePersonAttachments(orgId: string, card: PersonCard): Promise<v
   }
 }
 
-async function fillPersons(orgId: string, enps: string[], mode: "mock" | "live"): Promise<number> {
+async function fillPersons(orgId: string, enps: string[], mode: "mock" | "live", dt: string): Promise<number> {
   const config = appConfig();
   const unique = [...new Set(enps)].slice(0, config.identifyLimit);
   let filled = 0;
@@ -384,7 +386,7 @@ async function fillPersons(orgId: string, enps: string[], mode: "mock" | "live")
       continue;
     }
     try {
-      const card = await fetchPerson(enp);
+      const card = await fetchPerson(enp, periodToDate(periodBefore(dt)) ?? dt);
       await upsertPerson(orgId, {
         ...card,
         source: "getPersonData",
@@ -442,6 +444,7 @@ async function runPull(
       user.organizationId,
       rows.map((row) => row.enp),
       mode,
+      dt,
     );
     await query(
       `UPDATE pulls
@@ -490,6 +493,7 @@ export async function continuePull(
     op_token: string | null;
     status: string;
     mode: string;
+    dt: string;
   }>("SELECT * FROM pulls WHERE id = $1 AND organization_id = $2", [id, user.organizationId]);
   if (!pull) throw new HttpError(404, "Выгрузка не найдена.");
   if (pull.status !== "processing" || pull.mode !== "live" || !pull.op_token) {
@@ -511,6 +515,7 @@ export async function continuePull(
       user.organizationId,
       rows.map((row) => row.enp),
       "live",
+      String(pull.dt).slice(0, 10),
     );
     await query(
       `UPDATE pulls
@@ -622,10 +627,13 @@ export async function getInsured(user: SessionUser, id: string) {
   return { person: mapPerson(row), attachments: attachments.map(mapAttachment) };
 }
 
-export async function identify(user: SessionUser, enp: string) {
+export async function identify(user: SessionUser, enp: string, dt: string) {
   await ensureDb();
   assertRole(user, ["admin", "operator"]);
   if (!/^\d{16}$/.test(enp)) throw new HttpError(400, "ЕНП — 16 цифр.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) {
+    throw new HttpError(400, "Дата запроса — день случая, в формате ГГГГ-ММ-ДД.");
+  }
   const config = appConfig();
   if (config.mode === "mock") {
     const person = findFixture(enp);
@@ -649,7 +657,7 @@ export async function identify(user: SessionUser, enp: string) {
     });
     return getInsured(user, id);
   }
-  const card = await fetchPerson(enp);
+  const card = await fetchPerson(enp, dt);
   const id = await upsertPerson(user.organizationId, {
     ...card,
     source: "getPersonData",

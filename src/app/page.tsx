@@ -131,7 +131,7 @@ function Showcase() {
       <div>
         <h1 className="text-2xl font-medium">{overview?.organization.name ?? "Витрина прикрепления"}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Стягивает помесячный массив прикреплённых из ФЕРЗЛ и по ЕНП добирает карточки застрахованных.
+          Помесячная витрина — отдельный метод МО. Уже работающий обмен другой: ТФОМС getPersonData по каждому ЕНП и дате случая, токен берётся телом password grant, без заголовка Basic. Карточка запрашивается в разделе «Застрахованные».
           Сейчас контур {live ? `боевой, ${overview?.integration.contour === "prod" ? "PD20" : "PD15"}` : "учебный: живой ФЕРЗЛ не вызывается"}.
           В массиве {overview?.attached ?? total} прикреплений и {overview?.insured ?? "…"} карточек.
         </p>

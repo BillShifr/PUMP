@@ -1,8 +1,10 @@
+import { Agent } from "undici";
 import {
   appConfig,
   iamTokenUrl,
   liveCredentialsReady,
   moServiceUrl,
+  personServiceUrl,
   type AppConfig,
 } from "../config";
 import { HttpError } from "../guard";
@@ -10,7 +12,7 @@ import type { Criterion } from "../domain";
 import {
   buildAttachPoll,
   buildAttachStart,
-  buildGetPersonData,
+  buildTfomsPersonData,
   localText,
   parseMultipart,
   parsePersonCard,
@@ -20,24 +22,31 @@ import {
   type PersonCard,
 } from "./soap";
 
+const PERSON_SOAP_ACTION = "http://ffoms.ru/services/tfoms/getLegalRepresentation";
+const insecureDispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+
 type TokenState = { access: string; refresh: string; exp: number };
 
 let tokenState: TokenState | null = null;
 let failedGrants = 0;
 let namespaceCache = "";
 
-function basicAuth(clientId: string, clientSecret: string): string {
-  return Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+function ferzlFetch(url: string, init: RequestInit): Promise<Response> {
+  const options = init as RequestInit & { dispatcher?: Agent };
+  if (process.env.FERZL_TLS_INSECURE === "1") options.dispatcher = insecureDispatcher;
+  return fetch(url, options);
 }
 
-async function tokenRequest(config: AppConfig, body: URLSearchParams): Promise<TokenState> {
-  const response = await fetch(iamTokenUrl(config.contour), {
+async function tokenRequest(config: AppConfig, fields: Record<string, string>): Promise<TokenState> {
+  const response = await ferzlFetch(iamTokenUrl(config.contour), {
     method: "POST",
-    headers: {
-      Authorization: `Basic ${basicAuth(config.clientId, config.clientSecret)}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body,
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: fields.grant_type,
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      ...fields,
+    }),
     signal: AbortSignal.timeout(20_000),
   });
   const payload = (await response.json().catch(() => ({}))) as {
@@ -71,16 +80,13 @@ export async function accessToken(config = appConfig()): Promise<string> {
       "Для живого контура нужны FERZL_CLIENT_ID, FERZL_CLIENT_SECRET, FERZL_PTUZ_LOGIN и FERZL_PTUZ_PASSWORD. Пароль ПТУЗ в интерфейс не вводится.",
     );
   }
-  if (tokenState && tokenState.exp > Date.now() + 30_000) return tokenState.access;
+  if (tokenState && tokenState.exp > Date.now() + 5 * 60_000) return tokenState.access;
   if (tokenState?.refresh) {
     try {
-      tokenState = await tokenRequest(
-        config,
-        new URLSearchParams({
-          grant_type: "refresh_token",
-          refresh_token: tokenState.refresh,
-        }),
-      );
+      tokenState = await tokenRequest(config, {
+        grant_type: "refresh_token",
+        refresh_token: tokenState.refresh,
+      });
       failedGrants = 0;
       return tokenState.access;
     } catch {
@@ -94,14 +100,11 @@ export async function accessToken(config = appConfig()): Promise<string> {
     );
   }
   failedGrants += 1;
-  tokenState = await tokenRequest(
-    config,
-    new URLSearchParams({
-      grant_type: "password",
-      username: config.ptuzLogin,
-      password: config.ptuzPassword,
-    }),
-  );
+  tokenState = await tokenRequest(config, {
+    grant_type: "password",
+    username: config.ptuzLogin,
+    password: config.ptuzPassword,
+  });
   failedGrants = 0;
   return tokenState.access;
 }
@@ -113,7 +116,7 @@ async function postSoap(
 ): Promise<{ xml: string; parts: ReturnType<typeof parseMultipart> }> {
   const token = await accessToken(config);
   const url = moServiceUrl(config.contour, config.apiVersion, service);
-  const response = await fetch(url, {
+  const response = await ferzlFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -146,7 +149,7 @@ export async function serviceNamespace(config: AppConfig, service: string): Prom
     endpoint.replace(/\/([^/]+)$/, "/wsdl/$1.wsdl"),
   ];
   for (const url of candidates) {
-    const response = await fetch(url, {
+    const response = await ferzlFetch(url, {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(20_000),
     });
@@ -196,16 +199,30 @@ export async function pollAttachView(
 
 export async function fetchPerson(
   enp: string,
+  dt: string,
   config = appConfig(),
 ): Promise<PersonCard> {
-  const namespace = await serviceNamespace(config, "mpiPersonInfoServiceWs");
-  const xml = buildGetPersonData(namespace, crypto.randomUUID(), enp);
-  const response = await postSoap(config, "mpiPersonInfoServiceWs", xml);
-  const error = localText(response.xml, "message");
-  const card = parsePersonCard(response.xml, enp);
-  if (!card.oip && !card.surname && error) {
-    throw new HttpError(502, error);
+  const token = await accessToken(config);
+  const xml = buildTfomsPersonData(config.apiVersion, crypto.randomUUID(), enp, dt);
+  const response = await ferzlFetch(personServiceUrl(config.contour, config.apiVersion), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "text/xml; charset=utf-8",
+      SOAPAction: `"${PERSON_SOAP_ACTION}"`,
+    },
+    body: xml,
+    signal: AbortSignal.timeout(30_000),
+  });
+  const xmlText = await response.text();
+  if (!response.ok) {
+    throw new HttpError(502, soapFault(xmlText) || `ФЕРЗЛ ответил HTTP ${response.status}`);
   }
+  const fault = soapFault(xmlText);
+  if (/fault/i.test(xmlText) && fault) throw new HttpError(502, fault);
+  const error = localText(xmlText, "message");
+  const card = parsePersonCard(xmlText, enp);
+  if (!card.oip && !card.surname && error) throw new HttpError(502, error);
   return card;
 }
 

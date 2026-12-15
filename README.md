@@ -52,7 +52,9 @@ FERZL_PTUZ_LOGIN=...
 FERZL_PTUZ_PASSWORD=...
 ```
 
-Токен берётся в IAM: `POST` на адрес, который уже заканчивается на `/token`, заголовок `Authorization: Basic` из ClientID и ClientSecret, тело `grant_type=password`. Дальше SOAP-вызовы идут с `Authorization: Bearer`.
+Токен берётся так же, как в уже работающем клиенте: `POST` на адрес, который заканчивается на `/token`, тело `application/x-www-form-urlencoded` с полями `grant_type=password`, `username`, `password`, `client_id`, `client_secret`. Отдельного заголовка Basic нет. Дальше SOAP идёт с `Authorization: Bearer`. На площадке с внутренним сертификатом ViPNet нужен `FERZL_TLS_INSECURE=1`.
+
+Карточка человека запрашивается методом ТФОМС `getPersonData` версии 24.1.2: конверт с пространствами имён `http://ffoms.ru/types/24.1.2/mpiPersonInfoSchema` и `commonTypes`, в теле ЕНП и дата случая. Адрес prod совпадает с уже написанным клиентом: `https://client-iam.prod.pd20.foms.gtp/erzl/api/t-foms/integration/ws/24.1.2/wsdl/mpiPersonInfoServiceWs`. Заголовок `SOAPAction` оставлен тем, который шлёт этот клиент.
 
 Пространство имён SOAP читается из WSDL на контуре (`targetNamespace`). Имена параметров собраны по приложению 3.2. Перед первой боевой выгрузкой сверьте конверт с актуальным WSDL версии `FERZL_API_VERSION` (по умолчанию 26.2.3): в методичке схемы даны картинками, а не текстом XSD.
 

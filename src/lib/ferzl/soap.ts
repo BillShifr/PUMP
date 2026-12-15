@@ -90,6 +90,33 @@ export function buildAttachPoll(
   );
 }
 
+export function buildTfomsPersonData(
+  version: string,
+  externalRequestId: string,
+  enp: string,
+  dt: string,
+): string {
+  const schema = `http://ffoms.ru/types/${version}/mpiPersonInfoSchema`;
+  const common = `http://ffoms.ru/types/${version}/commonTypes`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:mpip="${schema}" xmlns:com="${common}">
+  <soapenv:Header/>
+  <soapenv:Body>
+    <mpip:getPersonDataRequest>
+      <com:externalRequestId>${xmlEscape(externalRequestId)}</com:externalRequestId>
+      <mpip:personDataSearchParams>
+        <mpip:personSearchInfo>
+          <mpip:pcy>
+            <com:enp>${xmlEscape(enp)}</com:enp>
+          </mpip:pcy>
+        </mpip:personSearchInfo>
+        <mpip:dt>${xmlEscape(dt)}</mpip:dt>
+      </mpip:personDataSearchParams>
+    </mpip:getPersonDataRequest>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+}
+
 export function buildGetPersonData(
   namespace: string,
   externalRequestId: string,
@@ -121,6 +148,15 @@ export function localBlocks(xml: string, name: string): string[] {
     "g",
   );
   return [...xml.matchAll(re)].map((match) => match[1]);
+}
+
+function attachmentRank(item: { areaType: string; attachStatus: string }): number {
+  const therapy = item.areaType === "1";
+  const acting = item.attachStatus === "ДПП";
+  if (therapy && acting) return 0;
+  if (therapy) return 1;
+  if (acting) return 2;
+  return 3;
 }
 
 function decodeXml(value: string): string {
@@ -202,6 +238,7 @@ export function parsePersonCard(xml: string, fallbackEnp: string): PersonCard {
     attachStatus: localText(block, "attachStatus"),
     depId: localText(block, "depId"),
   }));
+  attachments.sort((left, right) => attachmentRank(left) - attachmentRank(right));
   return {
     oip: localText(xml, "oip"),
     surname: localText(person, "surname"),
@@ -217,8 +254,8 @@ export function parsePersonCard(xml: string, fallbackEnp: string): PersonCard {
     policyStatus: localText(policy, "pcyStatus"),
     policyBegin: localText(policy, "pcyDateB") || null,
     policyEnd: localText(policy, "pcyDateE") || null,
-    smoCode: localText(policy, "insurfCode"),
-    smoName: localText(policy, "insurfName"),
+    smoCode: localText(policy, "insurfCode") || localText(policy, "insurCode"),
+    smoName: localText(policy, "insurfName") || localText(policy, "insurName"),
     smoOgrn: localText(policy, "insurfOgrn"),
     insuranceOkato: localText(policy, "okato"),
     attachments,

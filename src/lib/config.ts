@@ -30,7 +30,7 @@ export function appConfig(): AppConfig {
     databaseUrl: process.env.DATABASE_URL ?? "",
     mode,
     contour,
-    apiVersion: process.env.FERZL_API_VERSION ?? "26.2.3",
+    apiVersion: process.env.FERZL_API_VERSION ?? "24.1.2",
     clientId,
     clientSecret,
     ptuzLogin,
@@ -44,6 +44,16 @@ export function iamTokenUrl(contour: Contour): string {
   return contour === "prod"
     ? "https://auth.ffoms.gov.ru/auth/realms/FomsAuth/protocol/openid-connect/token"
     : "https://plat-auth.plat-platform.test2.pd15.sol.mtp/auth/realms/FomsAuth/protocol/openid-connect/token";
+}
+
+export function personServiceUrl(contour: Contour, version: string): string {
+  const override = process.env.FERZL_PERSON_URL?.trim();
+  if (override) return override;
+  const host =
+    contour === "prod"
+      ? "https://client-iam.prod.pd20.foms.gtp"
+      : "https://client-iam.gisoms-customer.test2.pd15.foms.mtp";
+  return `${host}/erzl/api/t-foms/integration/ws/${version}/wsdl/mpiPersonInfoServiceWs`;
 }
 
 export function moServiceUrl(

@@ -8,6 +8,7 @@ import { hashPassword, verifyPassword } from "../src/lib/passwords";
 import { rejectCrossSite } from "../src/lib/guard";
 import {
   buildAttachStart,
+  buildTfomsPersonData,
   localText,
   parsePersonCard,
   targetNamespace,
@@ -94,6 +95,23 @@ test("ответ getPersonData читается по локальным имен
   assert.equal(card.surname, "Соколова");
   assert.equal(card.attachments[0].moCode, "650007");
   assert.equal(localText(xml, "oip"), "enc:1");
+});
+
+test("карточка ТФОМС повторяет рабочий конверт 24.1.2", () => {
+  const xml = buildTfomsPersonData("24.1.2", "11111111-1111-1111-1111-111111111111", "9999000000000001", "2024-03-15");
+  assert.match(xml, /xmlns:mpip="http:\/\/ffoms.ru\/types\/24.1.2\/mpiPersonInfoSchema"/);
+  assert.match(xml, /<com:enp>9999000000000001<\/com:enp>/);
+  assert.match(xml, /<mpip:dt>2024-03-15<\/mpip:dt>/);
+  assert.match(xml, /getPersonDataRequest/);
+});
+
+test("из нескольких прикреплений первым берётся терапевтическое ДПП", () => {
+  const xml = `<pd>
+    <attachItems><areaType>3</areaType><attachStatus>ДПП</attachStatus><moCode>1</moCode></attachItems>
+    <attachItems><areaType>1</areaType><attachStatus>ДПП</attachStatus><moCode>2</moCode></attachItems>
+  </pd>`;
+  const card = parsePersonCard(xml, "9999000000000001");
+  assert.equal(card.attachments[0].moCode, "2");
 });
 
 test("из WSDL берётся targetNamespace, а не выдуманный", () => {
