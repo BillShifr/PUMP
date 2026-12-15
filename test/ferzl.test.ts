@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync } from "fflate";
-import { iamTokenUrl, personServiceUrl } from "../src/lib/config";
+import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
 import { matchesCriteria, periodBefore } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
@@ -20,6 +20,22 @@ test("промышленный токен идёт на PD20, а не на PD15"
   assert.doesNotMatch(iamTokenUrl("prod"), /pd15/);
   assert.match(personServiceUrl("prod", "24.1.2"), /client-iam\.prod\.pd20\.foms\.gtp/);
   assert.match(iamTokenUrl("int"), /pd15/);
+});
+
+test("FERZL_SOAP_HOST подменяет адреса карточки и витрины", () => {
+  process.env.FERZL_SOAP_HOST = "https://client-iam.prod.pd20.foms.gtp";
+  try {
+    assert.match(
+      personServiceUrl("prod", "24.1.2"),
+      /^https:\/\/client-iam\.prod\.pd20\.foms\.gtp\/erzl\/api\/t-foms\//,
+    );
+    assert.match(
+      moServiceUrl("prod", "24.1.2", "mpiAsyncOperationsServiceWs"),
+      /^https:\/\/client-iam\.prod\.pd20\.foms\.gtp\/erzl\/api\/mo\//,
+    );
+  } finally {
+    delete process.env.FERZL_SOAP_HOST;
+  }
 });
 
 test("витрина за март запрашивается первым апреля", () => {

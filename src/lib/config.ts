@@ -40,6 +40,11 @@ export function appConfig(): AppConfig {
   };
 }
 
+export function soapOrigin(_contour: Contour, fallback: string): string {
+  const override = process.env.FERZL_SOAP_HOST?.trim().replace(/\/$/, "");
+  return override || fallback;
+}
+
 export function iamTokenUrl(contour: Contour): string {
   return contour === "prod"
     ? "https://auth.ffoms.gov.ru/auth/realms/FomsAuth/protocol/openid-connect/token"
@@ -49,10 +54,12 @@ export function iamTokenUrl(contour: Contour): string {
 export function personServiceUrl(contour: Contour, version: string): string {
   const override = process.env.FERZL_PERSON_URL?.trim();
   if (override) return override;
-  const host =
+  const host = soapOrigin(
+    contour,
     contour === "prod"
       ? "https://client-iam.prod.pd20.foms.gtp"
-      : "https://client-iam.gisoms-customer.test2.pd15.foms.mtp";
+      : "https://client-iam.gisoms-customer.test2.pd15.foms.mtp",
+  );
   return `${host}/erzl/api/t-foms/integration/ws/${version}/wsdl/mpiPersonInfoServiceWs`;
 }
 
@@ -61,10 +68,12 @@ export function moServiceUrl(
   version: string,
   service: string,
 ): string {
-  const host =
+  const host = soapOrigin(
+    contour,
     contour === "prod"
       ? "https://ferzl.ffoms.gov.ru"
-      : "https://client-iam.gisoms-customer.test2.pd15.foms.mtp";
+      : "https://client-iam.gisoms-customer.test2.pd15.foms.mtp",
+  );
   return `${host}/erzl/api/mo/ws/${version}/${service}`;
 }
 

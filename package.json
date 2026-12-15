@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 3847",
     "build": "next build && node scripts/migrate.mjs",
-    "start": "next start -H 127.0.0.1 -p 3847",
+    "start": "next start -H ${HOST:-127.0.0.1} -p ${PORT:-3847}",
     "lint": "eslint",
     "test": "tsx --test test/**/*.test.ts"
   },

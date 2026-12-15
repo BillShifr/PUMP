@@ -35,7 +35,8 @@ export async function query<T extends Record<string, unknown> = Record<string, u
 }
 
 async function startLocal(): Promise<PGlite> {
-  const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
+  const dataDir = process.env.PGLITE_DATA?.trim() || ".pglite";
+  const db = new PGlite(dataDir);
   try {
     await db.exec("create table if not exists schema_migrations (name text primary key)");
     const done = new Set(
