@@ -1,0 +1,226 @@
+import { csvTextFromPayload } from "./csv";
+import type { Criterion } from "../domain";
+
+export type PersonCard = {
+  oip: string;
+  surname: string;
+  firstName: string;
+  patronymic: string;
+  birthDay: string | null;
+  gender: string;
+  deathDate: string | null;
+  enp: string;
+  policySeries: string;
+  policyNumber: string;
+  policyType: string;
+  policyStatus: string;
+  policyBegin: string | null;
+  policyEnd: string | null;
+  smoCode: string;
+  smoName: string;
+  smoOgrn: string;
+  insuranceOkato: string;
+  attachments: Array<{
+    areaType: string;
+    attachMethod: string;
+    dateBegin: string | null;
+    dateEnd: string | null;
+    moCode: string;
+    branchId: string;
+    moOkato: string;
+    attachStatus: string;
+    depId: string;
+  }>;
+};
+
+function xmlEscape(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function envelope(namespace: string, method: string, inner: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tns="${xmlEscape(namespace)}">
+  <soapenv:Body>
+    <tns:${method}>
+      ${inner}
+    </tns:${method}>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+}
+
+function tag(name: string, value: string): string {
+  return `<tns:${name}>${xmlEscape(value)}</tns:${name}>`;
+}
+
+export function buildAttachStart(
+  namespace: string,
+  externalRequestId: string,
+  dt: string,
+  criteria: Criterion[],
+): string {
+  const blocks = criteria
+    .map(
+      (criterion) => `<tns:criteria>
+        ${tag("fieldNameAttached", criterion.field)}
+        ${tag("logicOperation", criterion.op === "ne" ? "1" : "0")}
+        ${tag("value", criterion.value)}
+      </tns:criteria>`,
+    )
+    .join("");
+  return envelope(
+    namespace,
+    "getViewDataAttachStart",
+    `${tag("externalRequestId", externalRequestId)}${tag("dt", dt)}${blocks}`,
+  );
+}
+
+export function buildAttachPoll(
+  namespace: string,
+  externalRequestId: string,
+  opToken: string,
+): string {
+  return envelope(
+    namespace,
+    "getViewDataAttachPoll",
+    `${tag("externalRequestId", externalRequestId)}${tag("opToken", opToken)}`,
+  );
+}
+
+export function buildGetPersonData(
+  namespace: string,
+  externalRequestId: string,
+  enp: string,
+): string {
+  return envelope(
+    namespace,
+    "getPersonData",
+    `${tag("externalRequestId", externalRequestId)}
+    <tns:personDataSearchParams>
+      <tns:personSearchInfo>
+        <tns:pcy>${tag("enp", enp)}</tns:pcy>
+      </tns:personSearchInfo>
+      ${tag("show", "PERSON OMS_POLICY ATTACH")}
+    </tns:personDataSearchParams>`,
+  );
+}
+
+export function localText(xml: string, name: string): string {
+  const match = new RegExp(
+    `<(?:[\\w.-]+:)?${name}\\b[^>]*>([^<]*)</(?:[\\w.-]+:)?${name}>`,
+  ).exec(xml);
+  return match ? decodeXml(match[1].trim()) : "";
+}
+
+export function localBlocks(xml: string, name: string): string[] {
+  const re = new RegExp(
+    `<(?:[\\w.-]+:)?${name}\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?${name}>`,
+    "g",
+  );
+  return [...xml.matchAll(re)].map((match) => match[1]);
+}
+
+function decodeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+export function soapFault(xml: string): string {
+  return (
+    localText(xml, "faultstring") ||
+    localText(xml, "message") ||
+    localText(xml, "Text")
+  );
+}
+
+export function targetNamespace(wsdl: string): string {
+  const match = /targetNamespace="([^"]+)"/.exec(wsdl);
+  if (!match) throw new Error("В WSDL нет targetNamespace.");
+  return match[1];
+}
+
+export type MimePart = { headers: string; body: Uint8Array };
+
+export function parseMultipart(bytes: Uint8Array, contentType: string): MimePart[] {
+  const boundaryMatch = /boundary="?([^";]+)"?/i.exec(contentType);
+  if (!boundaryMatch) return [];
+  const boundary = boundaryMatch[1];
+  const text = new TextDecoder("latin1").decode(bytes);
+  const chunks = text.split(`--${boundary}`).slice(1);
+  const parts: MimePart[] = [];
+  for (const chunk of chunks) {
+    if (chunk.startsWith("--")) continue;
+    const trimmed = chunk.replace(/^\r\n/, "");
+    const splitAt = trimmed.indexOf("\r\n\r\n");
+    if (splitAt < 0) continue;
+    const headers = trimmed.slice(0, splitAt);
+    const raw = trimmed.slice(splitAt + 4).replace(/\r\n$/, "");
+    const body = Uint8Array.from(raw, (char) => char.charCodeAt(0));
+    parts.push({ headers, body });
+  }
+  return parts;
+}
+
+export function contentBytes(xml: string, parts: MimePart[]): Uint8Array | null {
+  const include = /href="cid:([^"]+)"/i.exec(xml);
+  if (include) {
+    const cid = include[1];
+    const part = parts.find((item) => item.headers.toLowerCase().includes(cid.toLowerCase()));
+    if (!part) throw new Error(`В ответе MTOM нет части ${cid}.`);
+    return part.body;
+  }
+  const content = localText(xml, "content");
+  if (!content) return null;
+  const cleaned = content.replace(/\s/g, "");
+  return Uint8Array.from(Buffer.from(cleaned, "base64"));
+}
+
+export function showcaseFromSoap(xml: string, parts: MimePart[]) {
+  const bytes = contentBytes(xml, parts);
+  if (!bytes) return null;
+  return csvTextFromPayload(bytes);
+}
+
+export function parsePersonCard(xml: string, fallbackEnp: string): PersonCard {
+  const person = localBlocks(xml, "personItems")[0] ?? xml;
+  const policy = localBlocks(xml, "policyItems")[0] ?? "";
+  const attachments = localBlocks(xml, "attachItems").map((block) => ({
+    areaType: localText(block, "areaType"),
+    attachMethod: localText(block, "attachMethod"),
+    dateBegin: localText(block, "dateAttachB") || null,
+    dateEnd: localText(block, "dateAttachE") || null,
+    moCode: localText(block, "moCode") || localText(block, "moСode"),
+    branchId: localText(block, "moFId"),
+    moOkato: localText(block, "moOkato"),
+    attachStatus: localText(block, "attachStatus"),
+    depId: localText(block, "depId"),
+  }));
+  return {
+    oip: localText(xml, "oip"),
+    surname: localText(person, "surname"),
+    firstName: localText(person, "firstName"),
+    patronymic: localText(person, "patronymic"),
+    birthDay: localText(person, "birthDay") || null,
+    gender: localText(person, "gender") || localText(policy, "gender"),
+    deathDate: localText(person, "deathDate") || null,
+    enp: localText(policy, "enp") || fallbackEnp,
+    policySeries: localText(policy, "pcySer"),
+    policyNumber: localText(policy, "pcyNum"),
+    policyType: localText(policy, "pcyType"),
+    policyStatus: localText(policy, "pcyStatus"),
+    policyBegin: localText(policy, "pcyDateB") || null,
+    policyEnd: localText(policy, "pcyDateE") || null,
+    smoCode: localText(policy, "insurfCode"),
+    smoName: localText(policy, "insurfName"),
+    smoOgrn: localText(policy, "insurfOgrn"),
+    insuranceOkato: localText(policy, "okato"),
+    attachments,
+  };
+}

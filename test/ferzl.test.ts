@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { zipSync } from "fflate";
+import { matchesCriteria, periodBefore } from "../src/lib/domain";
+import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
+import { mockShowcase } from "../src/lib/ferzl/fixture";
+import { hashPassword, verifyPassword } from "../src/lib/passwords";
+import { rejectCrossSite } from "../src/lib/guard";
+import {
+  buildAttachStart,
+  localText,
+  parsePersonCard,
+  targetNamespace,
+} from "../src/lib/ferzl/soap";
+
+test("витрина за март запрашивается первым апреля", () => {
+  assert.equal(periodBefore("2023-04-01"), "03.2023");
+});
+
+test("критерии одного поля складываются через или, разные поля через и", () => {
+  const row = { area_type: "1", smo_okato: "65000" };
+  assert.equal(
+    matchesCriteria(row, [
+      { field: "area_type", op: "eq", value: "1" },
+      { field: "area_type", op: "eq", value: "2" },
+    ]),
+    true,
+  );
+  assert.equal(
+    matchesCriteria(row, [
+      { field: "area_type", op: "eq", value: "3" },
+      { field: "smo_okato", op: "eq", value: "65000" },
+    ]),
+    false,
+  );
+  assert.equal(
+    matchesCriteria(row, [{ field: "smo_okato", op: "ne", value: "45000" }]),
+    true,
+  );
+});
+
+test("учебная витрина разбирается как CSV ФЕРЗЛ и фильтрует чужую территорию", () => {
+  const rows = mockShowcase("2026-12-01", [
+    { field: "smo_okato", op: "ne", value: "65000" },
+  ]);
+  assert.ok(rows.every((row) => row.smoOkato === "45000"));
+  assert.equal(rows[0].period, "11.2026");
+  const parsed = parseShowcaseCsv(showcaseToCsv(rows));
+  assert.equal(parsed.length, rows.length);
+  assert.equal(parsed[0].enp, rows[0].enp);
+});
+
+test("csv из zip в windows-1251", () => {
+  const text = showcaseToCsv(mockShowcase("2026-12-01", []).slice(0, 1));
+  const bytes = new TextEncoder().encode(text);
+  const zipped = zipSync({ "attach.csv": bytes });
+  const decoded = csvTextFromPayload(zipped);
+  assert.match(decoded, /9999000000000001/);
+});
+
+test("пароль сотрудника не хранится открытым текстом", () => {
+  const stored = hashPassword("Klinika-Reg-1");
+  assert.equal(stored.includes("Klinika-Reg-1"), false);
+  assert.equal(verifyPassword("Klinika-Reg-1", stored), true);
+  assert.equal(verifyPassword("wrong-pass", stored), false);
+});
+
+test("чужой сайт не меняет состояние", () => {
+  const blocked = rejectCrossSite(new Request("http://app/api/pulls", { method: "POST", headers: { "sec-fetch-site": "cross-site" } }));
+  assert.equal(blocked?.status, 403);
+  const browser = rejectCrossSite(new Request("http://app/api/pulls", { method: "POST", headers: { "sec-fetch-site": "same-origin" } }));
+  assert.equal(browser, null);
+  const curl = rejectCrossSite(
+    new Request("http://app/api/pulls", { method: "POST", headers: { origin: "http://app" } }),
+  );
+  assert.equal(curl, null);
+  const bare = rejectCrossSite(new Request("http://app/api/pulls", { method: "POST" }));
+  assert.equal(bare?.status, 403);
+});
+
+test("конверт витрины содержит dt и критерий из приложения 3.2", () => {
+  const xml = buildAttachStart("urn:test", "11111111-1111-1111-1111-111111111111", "2026-12-01", [
+    { field: "area_type", op: "eq", value: "1" },
+  ]);
+  assert.match(xml, /getViewDataAttachStart/);
+  assert.match(xml, /<tns:dt>2026-12-01<\/tns:dt>/);
+  assert.match(xml, /<tns:fieldNameAttached>area_type<\/tns:fieldNameAttached>/);
+  assert.match(xml, /<tns:logicOperation>0<\/tns:logicOperation>/);
+});
+
+test("ответ getPersonData читается по локальным именам", () => {
+  const xml = `<pd><oip>enc:1</oip><personItems><surname>Соколова</surname><firstName>Мария</firstName><patronymic>Игоревна</patronymic><birthDay>1986-03-12</birthDay><gender>2</gender></personItems><policyItems><enp>9999000000000001</enp><pcyStatus>действует</pcyStatus><insurfCode>66001</insurfCode></policyItems><attachItems><areaType>1</areaType><attachMethod>2</attachMethod><dateAttachB>2022-04-04</dateAttachB><moCode>650007</moCode><attachStatus>действует</attachStatus></attachItems></pd>`;
+  const card = parsePersonCard(xml, "9999000000000001");
+  assert.equal(card.surname, "Соколова");
+  assert.equal(card.attachments[0].moCode, "650007");
+  assert.equal(localText(xml, "oip"), "enc:1");
+});
+
+test("из WSDL берётся targetNamespace, а не выдуманный", () => {
+  assert.equal(
+    targetNamespace('<definitions targetNamespace="http://erzl.ffoms.ru/mo/v26"/>'),
+    "http://erzl.ffoms.ru/mo/v26",
+  );
+});
