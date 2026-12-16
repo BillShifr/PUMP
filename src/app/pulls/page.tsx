@@ -5,17 +5,22 @@ import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SHOWCASE_SLICES, showcaseCriteria, type ShowcaseSlice } from "@/lib/domain";
+import { describeCriteria, SHOWCASE_SLICES, showcaseCriteria, type ShowcaseSlice } from "@/lib/domain";
+
+type CriterionRow = { field: string; op: string; value: string };
 
 type Pull = {
   id: string;
   status: string;
   dt: string;
+  criteria: CriterionRow[] | null;
   mode: string;
   rowCount: number;
   personCount: number;
   error: string | null;
   createdAt: string;
+  checkedAt: string | null;
+  ferzlStatus: string | null;
 };
 
 export default function PullsPage() {
@@ -35,6 +40,7 @@ function Pulls() {
   const [items, setItems] = useState<Pull[]>([]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [busyId, setBusyId] = useState("");
   const [probe, setProbe] = useState("");
 
   async function refresh() {
@@ -60,7 +66,7 @@ function Pulls() {
     if (waiting.length === 0) return;
     const timer = setInterval(() => {
       for (const item of waiting) {
-        void fetch(`/api/pulls/${item.id}/poll`, { method: "POST" }).then(() => refresh());
+        void fetch(`/api/pulls/${item.id}/poll`, { method: "POST" }).finally(() => refresh());
       }
     }, 20_000);
     return () => clearInterval(timer);
@@ -85,11 +91,13 @@ function Pulls() {
     await refresh();
   }
 
-  async function poll(id: string) {
+  async function act(id: string, action: "poll" | "stop" | "resume" | "dismiss") {
+    setBusyId(id);
     setError("");
-    const response = await fetch(`/api/pulls/${id}/poll`, { method: "POST" });
+    const response = await fetch(`/api/pulls/${id}/${action}`, { method: "POST" });
     const body = await response.json();
-    if (!response.ok) setError(body.error);
+    if (!response.ok) setError(body.error ?? "Запрос не выполнился.");
+    setBusyId("");
     await refresh();
   }
 
@@ -153,42 +161,110 @@ function Pulls() {
           <Input id="smo" value={smoCode} onChange={(event) => setSmoCode(event.target.value)} placeholder="81008" />
         </div>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
-          <Button type="submit" disabled={pending}>
-            {pending ? "Запрашиваем…" : "Забрать витрину"}
+          <Button type="submit" disabled={pending || items.some((item) => item.status === "processing")}>
+            {pending ? "Отправляем в ФЕРЗЛ…" : "Забрать витрину"}
           </Button>
           <Button type="button" variant="outline" onClick={checkNetwork}>
             Проверить сеть ViPNet
           </Button>
         </div>
       </form>
+      {pending || busyId ? (
+        <div className="flex items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+          <span className="inline-block size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
+          <span>{pending ? "Ждём ответ ФЕРЗЛ на запуск. Это может занять до минуты." : "Спрашиваем статус задания в ФЕРЗЛ."}</span>
+        </div>
+      ) : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {probe ? <p className="text-sm text-muted-foreground">{probe}</p> : null}
+      {items.filter((item) => item.status === "processing").map((item) => (
+        <JobCard key={item.id} item={item} busy={busyId === item.id} onAct={act} />
+      ))}
+      {items.filter((item) => item.status === "stopped").map((item) => (
+        <JobCard key={item.id} item={item} busy={busyId === item.id} onAct={act} />
+      ))}
       <ul className="space-y-2 text-sm">
-        {items.map((item) => (
-          <li key={item.id} className="rounded-lg border px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">{item.dt?.slice(0, 10)}</span>
-              <span>{statusLabel(item.status)}</span>
-              <span className="text-muted-foreground">{item.mode}</span>
-              <span>
-                {item.rowCount} прикреплений · {item.personCount} карточек
-              </span>
-              {item.status === "processing" ? (
-                <Button size="sm" variant="outline" onClick={() => poll(item.id)}>
-                  Забрать результат
+        {items
+          .filter((item) => item.status !== "processing" && item.status !== "stopped")
+          .map((item) => (
+            <li key={item.id} className="rounded-lg border px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{item.dt?.slice(0, 10)}</span>
+                <span>{statusLabel(item.status)}</span>
+                <span className="text-muted-foreground">{describeCriteria(asCriteria(item.criteria))}</span>
+                <span>
+                  {item.rowCount} прикреплений · {item.personCount} карточек
+                </span>
+                <Button size="sm" variant="ghost" disabled={busyId === item.id} onClick={() => act(item.id, "dismiss")}>
+                  Убрать
                 </Button>
-              ) : null}
-            </div>
-            {item.status === "processing" ? (
-              <p className="mt-1 text-muted-foreground">ФЕРЗЛ собирает файл. Это не отказ. Страница сама спросит результат.</p>
-            ) : item.error ? (
-              <p className="mt-1 text-destructive">{item.error}</p>
-            ) : null}
-          </li>
-        ))}
+              </div>
+              {item.error ? <p className="mt-1 text-destructive">{item.error}</p> : null}
+            </li>
+          ))}
       </ul>
     </div>
   );
+}
+
+function JobCard({
+  item,
+  busy,
+  onAct,
+}: {
+  item: Pull;
+  busy: boolean;
+  onAct: (id: string, action: "poll" | "stop" | "resume" | "dismiss") => void;
+}) {
+  const running = item.status === "processing";
+  return (
+    <section className="space-y-2 rounded-lg border px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {running ? <span className="inline-block size-3 animate-pulse rounded-full bg-current" /> : null}
+        <h2 className="text-base font-medium">{running ? "Сейчас считается" : "Опрос остановлен"}</h2>
+        <span className="text-sm text-muted-foreground">{item.dt?.slice(0, 10)}</span>
+      </div>
+      <p className="text-sm">{describeCriteria(asCriteria(item.criteria))}</p>
+      <p className="text-sm text-muted-foreground">
+        Запущено {clock(item.createdAt)}, время Екатеринбурга. Последний ответ ФЕРЗЛ: {item.ferzlStatus || "ещё нет"}, проверка {clock(item.checkedAt)}.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        В описании сервиса ТФОМС нет метода отмены. Можно спросить статус или перестать спрашивать. Пока ФЕРЗЛ не закончит это задание, новое оно не примет.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy} onClick={() => onAct(item.id, running ? "poll" : "resume")}>
+          {busy ? "Спрашиваем…" : running ? "Спросить сейчас" : "Проверить снова"}
+        </Button>
+        {running ? (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct(item.id, "stop")}>
+            Прекратить опрос
+          </Button>
+        ) : (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onAct(item.id, "dismiss")}>
+            Убрать из списка
+          </Button>
+        )}
+      </div>
+      {item.error ? <p className="text-sm text-muted-foreground">{item.error}</p> : null}
+    </section>
+  );
+}
+
+function asCriteria(value: CriterionRow[] | null): CriterionRow[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function clock(value: string | null | undefined): string {
+  if (!value) return "ещё не было";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "ещё не было";
+  return date.toLocaleString("ru-RU", {
+    timeZone: "Asia/Yekaterinburg",
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function statusLabel(status: string): string {

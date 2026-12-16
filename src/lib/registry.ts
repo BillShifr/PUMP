@@ -415,6 +415,18 @@ async function runPull(
 ): Promise<Record<string, unknown>> {
   const config = runtimeConfig();
   const mode = forceMock || config.mode === "mock" ? "mock" : "live";
+  if (mode === "live") {
+    const active = await one<{ id: string }>(
+      "SELECT id FROM pulls WHERE organization_id = $1 AND status = 'processing' LIMIT 1",
+      [user.organizationId],
+    );
+    if (active) {
+      throw new HttpError(
+        409,
+        "Уже есть запрос, который ФЕРЗЛ ещё считает. Новый он не примет, пока не закончит предыдущий. Это задание видно сверху на странице «Выгрузка» и после перезагрузки.",
+      );
+    }
+  }
   const id = crypto.randomUUID();
   const externalRequestId = crypto.randomUUID();
   await query(
@@ -440,8 +452,10 @@ async function runPull(
       const polled = await pollAttachView(externalRequestId, opToken);
       if (polled.status !== "COMPLETED" || !polled.csv) {
         await query(
-          "UPDATE pulls SET status = 'processing', error_message = $2 WHERE id = $1",
-          [id, polled.error || `ФЕРЗЛ собирает файл: ${polled.status}`],
+          `UPDATE pulls
+           SET status = 'processing', ferzl_status = $2, checked_at = now(), error_message = NULL
+           WHERE id = $1`,
+          [id, polled.status],
         );
         return (await pullById(user, id))!;
       }
@@ -511,11 +525,17 @@ export async function continuePull(
   try {
     const polled = await pollAttachView(pull.external_request_id, pull.op_token);
     if (polled.status !== "COMPLETED" || !polled.csv) {
-      await query("UPDATE pulls SET error_message = $2, status = $3 WHERE id = $1", [
-        id,
-        polled.error || `Статус витрины: ${polled.status}`,
-        polled.status === "ERROR" ? "error" : "processing",
-      ]);
+      await query(
+        `UPDATE pulls
+         SET error_message = $2, status = $3, ferzl_status = $4, checked_at = now()
+         WHERE id = $1`,
+        [
+          id,
+          polled.status === "ERROR" ? polled.error || "Витрина завершилась с ошибкой." : null,
+          polled.status === "ERROR" ? "error" : "processing",
+          polled.status,
+        ],
+      );
       return (await pullById(user, id))!;
     }
     const saved = normalizeCriteria(pull.criteria);
@@ -555,14 +575,65 @@ function mapPull(row: Record<string, unknown>) {
     error: row.error_message,
     createdAt: row.created_at,
     finishedAt: row.finished_at,
+    checkedAt: row.checked_at,
+    ferzlStatus: row.ferzl_status,
     kind: row.kind,
   };
+}
+
+export async function stopPull(user: SessionUser, id: string) {
+  await ensureDb();
+  assertRole(user, ["admin", "operator"]);
+  const pull = await pullById(user, id);
+  if (!pull) throw new HttpError(404, "Выгрузка не найдена.");
+  if (pull.status !== "processing") return pull;
+  await query(
+    `UPDATE pulls
+     SET status = 'stopped', finished_at = now(),
+         error_message = $2
+     WHERE id = $1`,
+    [
+      id,
+      "Опрос на странице остановлен. В сервисе ТФОМС нет метода отмены: ФЕРЗЛ досчитает задание само и до этого не примет новое. «Проверить снова» узнает, закончилось ли оно.",
+    ],
+  );
+  return (await pullById(user, id))!;
+}
+
+export async function resumePull(user: SessionUser, id: string) {
+  await ensureDb();
+  assertRole(user, ["admin", "operator"]);
+  const pull = await one<{ status: string }>(
+    "SELECT status FROM pulls WHERE id = $1 AND organization_id = $2",
+    [id, user.organizationId],
+  );
+  if (!pull) throw new HttpError(404, "Выгрузка не найдена.");
+  if (pull.status !== "stopped") return (await pullById(user, id))!;
+  await query("UPDATE pulls SET status = 'processing', error_message = NULL, finished_at = NULL WHERE id = $1", [id]);
+  return continuePull(user, id);
+}
+
+export async function dismissPull(user: SessionUser, id: string) {
+  await ensureDb();
+  assertRole(user, ["admin", "operator"]);
+  const pull = await pullById(user, id);
+  if (!pull) throw new HttpError(404, "Выгрузка не найдена.");
+  if (pull.status === "processing") {
+    throw new HttpError(409, "Это задание ещё считается. Сначала прекратите опрос.");
+  }
+  await query("UPDATE pulls SET status = 'dismissed' WHERE id = $1 AND organization_id = $2", [
+    id,
+    user.organizationId,
+  ]);
+  return { id, status: "dismissed" };
 }
 
 export async function listPulls(user: SessionUser) {
   await ensureDb();
   const rows = await query(
-    `SELECT * FROM pulls WHERE organization_id = $1 ORDER BY created_at DESC LIMIT 30`,
+    `SELECT * FROM pulls
+     WHERE organization_id = $1 AND status <> 'dismissed'
+     ORDER BY created_at DESC LIMIT 30`,
     [user.organizationId],
   );
   return rows.map(mapPull);

@@ -152,6 +152,20 @@ export function showcaseCriteria(
   return criteria;
 }
 
+const CRITERIA_LABELS: Record<string, string> = {
+  smo_okato: "ОКАТО страхования",
+  mo_okato: "ОКАТО МО",
+  mo_code: "код МО",
+  smo: "код СМО",
+};
+
+export function describeCriteria(criteria: Array<{ field: string; op: string; value: string }>): string {
+  if (criteria.length === 0) return "без критериев";
+  return criteria
+    .map((item) => `${CRITERIA_LABELS[item.field] ?? item.field} ${item.op === "ne" ? "≠" : "="} ${item.value}`)
+    .join(", ");
+}
+
 export function remoteCriteria(criteria: Criterion[]): Criterion[] {
   return criteria.filter((item) => item.field === "smo_okato" || item.field === "mo_okato");
 }
