@@ -56,37 +56,61 @@ function tag(name: string, value: string): string {
   return `<tns:${name}>${xmlEscape(value)}</tns:${name}>`;
 }
 
-export function buildAttachStart(
-  namespace: string,
-  externalRequestId: string,
-  dt: string,
-  criteria: Criterion[],
-): string {
+export type ShowcaseShape = "tfoms" | "mo";
+
+function criteriaXml(criteria: Criterion[], shape: ShowcaseShape): string {
   const blocks = criteria
     .map(
       (criterion) => `<tns:criteria>
-        ${tag("fieldNameAttached", criterion.field)}
-        ${tag("logicOperation", criterion.op === "ne" ? "1" : "0")}
-        ${tag("value", criterion.value)}
+        <tns:fieldNameAttached>${xmlEscape(criterion.field)}</tns:fieldNameAttached>
+        <tns:logicOperation>${criterion.op === "ne" ? "1" : "0"}</tns:logicOperation>
+        <tns:value>${xmlEscape(criterion.value)}</tns:value>
       </tns:criteria>`,
     )
     .join("");
-  return envelope(
-    namespace,
-    "getViewDataAttachStart",
-    `${tag("externalRequestId", externalRequestId)}${tag("dt", dt)}${blocks}`,
+  return shape === "mo" ? `<tns:criteries>${blocks}</tns:criteries>` : blocks;
+}
+
+function showcaseEnvelope(version: string, body: string): string {
+  const schema = `http://ffoms.ru/types/${version}/mpiAsyncOperationsSchema`;
+  const common = `http://ffoms.ru/types/${version}/commonTypes`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tns="${schema}" xmlns:com="${common}">
+  <soapenv:Header/>
+  <soapenv:Body>
+    ${body}
+  </soapenv:Body>
+</soapenv:Envelope>`;
+}
+
+export function buildAttachStart(
+  version: string,
+  externalRequestId: string,
+  dt: string,
+  criteria: Criterion[],
+  shape: ShowcaseShape = "tfoms",
+): string {
+  return showcaseEnvelope(
+    version,
+    `<tns:getViewDataAttachStartRequest>
+      <com:externalRequestId>${xmlEscape(externalRequestId)}</com:externalRequestId>
+      <tns:dt>${xmlEscape(dt)}</tns:dt>
+      ${criteriaXml(criteria, shape)}
+    </tns:getViewDataAttachStartRequest>`,
   );
 }
 
 export function buildAttachPoll(
-  namespace: string,
+  version: string,
   externalRequestId: string,
   opToken: string,
 ): string {
-  return envelope(
-    namespace,
-    "getViewDataAttachPoll",
-    `${tag("externalRequestId", externalRequestId)}${tag("opToken", opToken)}`,
+  return showcaseEnvelope(
+    version,
+    `<tns:getViewDataAttachPollRequest>
+      <com:externalRequestId>${xmlEscape(externalRequestId)}</com:externalRequestId>
+      <com:opToken>${xmlEscape(opToken)}</com:opToken>
+    </tns:getViewDataAttachPollRequest>`,
   );
 }
 

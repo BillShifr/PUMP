@@ -63,7 +63,7 @@ bash scripts/install.sh
 
 Карточка человека запрашивается методом ТФОМС `getPersonData` версии 24.1.2: конверт с пространствами имён `http://ffoms.ru/types/24.1.2/mpiPersonInfoSchema` и `commonTypes`, в теле ЕНП и дата случая. Адрес prod совпадает с уже написанным клиентом: `https://client-iam.prod.pd20.foms.gtp/erzl/api/t-foms/integration/ws/24.1.2/wsdl/mpiPersonInfoServiceWs`. Заголовок `SOAPAction` оставлен тем, который шлёт этот клиент.
 
-Пространство имён SOAP читается из WSDL на контуре (`targetNamespace`). Имена параметров собраны по приложению 3.2. Установщик ставит `FERZL_API_VERSION=24.1.2`, как в уже работающем клиенте. Перед первой боевой выгрузкой сверьте конверт с актуальным WSDL: в методичке схемы даны картинками, а не текстом XSD.
+Витрина прикрепления для ПТУЗ ТФОМС вызывается методом `getViewDataAttachStart` сервиса `mpiAsyncOperationsServiceWs`. Конверт взят из WSDL приложения 2.1, версия 24.1.2: элемент `getViewDataAttachStartRequest`, `externalRequestId` в пространстве `commonTypes`, критерий `smo_okato` прямо в теле, заголовок `SOAPAction` равен `http://ffoms.ru/services/tfoms/getViewDataAttachStart`. Адрес совпадает с карточкой: `https://client-iam.prod.pd20.foms.gtp/erzl/api/t-foms/integration/ws/24.1.2/wsdl/mpiAsyncOperationsServiceWs`. Если этот путь отвечает 404, реестр пробует 24.2.6 и затем метод МО 26.2.2, у которого критерии обёрнуты в `criteries`.
 
 Дата `dt` — первое число месяца формирования витрины. Чтобы получить прикрепление за март, указывают 1 апреля. Снимок фиксируется на первое число, поздние изменения попадают в следующий месяц.
 

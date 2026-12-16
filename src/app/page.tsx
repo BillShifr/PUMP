@@ -63,7 +63,6 @@ function Showcase() {
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
   const [dt, setDt] = useState("2026-12-01");
-  const [areaType, setAreaType] = useState("");
   const [okato, setOkato] = useState("");
   const [okatoOp, setOkatoOp] = useState<"eq" | "ne">("eq");
   const [error, setError] = useState("");
@@ -149,8 +148,7 @@ function Showcase() {
     setPending(true);
     setError("");
     const criteria = [];
-    if (areaType) criteria.push({ field: "area_type", op: "eq", value: areaType });
-    if (okato) criteria.push({ field: "smo_okato", op: okatoOp, value: okato });
+    if (okato.trim()) criteria.push({ field: "smo_okato", op: okatoOp, value: okato.trim() });
     const response = await fetch("/api/pulls", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -244,27 +242,12 @@ function Showcase() {
         <div className="space-y-1.5">
           <Label htmlFor="dt">Дата витрины</Label>
           <Input id="dt" value={dt} onChange={(event) => setDt(event.target.value)} />
-          <p className="text-xs text-muted-foreground">Первое число следующего месяца. Ноябрь — это 2026-12-01.</p>
+          <p className="text-xs text-muted-foreground">Первое число следующего месяца. Октябрь 2026 — это 2026-11-01.</p>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="profile">Профиль</Label>
-          <select
-            id="profile"
-            className="h-8 w-full rounded-lg border bg-transparent px-2 text-sm"
-            value={areaType}
-            onChange={(event) => setAreaType(event.target.value)}
-          >
-            <option value="">Все профили</option>
-            {Object.entries(AREA_TYPES).map(([code, label]) => (
-              <option key={code} value={code}>
-                {code} · {label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="okato">ОКАТО страховой</Label>
-          <Input id="okato" value={okato} onChange={(event) => setOkato(event.target.value)} placeholder="65000" />
+          <Label htmlFor="okato">ОКАТО СМО</Label>
+          <Input id="okato" value={okato} onChange={(event) => setOkato(event.target.value)} placeholder="71100" />
+          <p className="text-xs text-muted-foreground">Обязательный критерий схемы ТФОМС. Для Югры обычно 71100.</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="op">Сравнение</Label>

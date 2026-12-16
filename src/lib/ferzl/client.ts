@@ -4,7 +4,6 @@ import {
   iamTokenUrl,
   liveCredentialsReady,
   moHost,
-  moServiceUrl,
   personServiceUrl,
   type AppConfig,
 } from "../config";
@@ -38,8 +37,13 @@ type SessionCreds = {
 let tokenState: TokenState | null = null;
 let sessionCreds: SessionCreds | null = null;
 let failedGrants = 0;
-let namespaceCache = "";
-let endpointCache = "";
+type ShowcaseCall = {
+  endpoint: string;
+  version: string;
+  shape: "tfoms" | "mo";
+};
+
+let showcaseCache: ShowcaseCall | null = null;
 
 export function runtimeConfig(): AppConfig {
   const config = appConfig();
@@ -82,10 +86,6 @@ export function pd20Status() {
     apiVersion: config.apiVersion,
     error: connected ? "" : startupTokenError,
   };
-}
-
-function moEndpoint(config: AppConfig, service: string): string {
-  return moServiceUrl(config.contour, config.apiVersion, service);
 }
 
 function personEndpoint(config: AppConfig): string {
@@ -189,8 +189,7 @@ export async function connectProd(input: {
     sessionCreds = { clientId, clientSecret, username, password };
     tokenState = state;
     failedGrants = 0;
-    namespaceCache = "";
-    endpointCache = "";
+    showcaseCache = null;
     return {
       expiresIn: Math.max(0, Math.round((state.exp - Date.now()) / 1000)),
       login: username,
@@ -215,8 +214,7 @@ export async function connectProd(input: {
 export function forgetProd(): void {
   sessionCreds = null;
   tokenState = null;
-  namespaceCache = "";
-  endpointCache = "";
+  showcaseCache = null;
 }
 
 export async function accessToken(config = runtimeConfig()): Promise<string> {
@@ -251,67 +249,58 @@ export async function accessToken(config = runtimeConfig()): Promise<string> {
   }
 }
 
-async function postSoap(
-  config: AppConfig,
-  service: string,
-  xml: string,
-  endpoint = moEndpoint(config, service),
-): Promise<{ xml: string; parts: ReturnType<typeof parseMultipart> }> {
-  const token = await accessToken(config);
-  const url = endpoint;
-  const response = await ferzlFetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "text/xml; charset=utf-8",
-    },
-    body: xml,
-    signal: AbortSignal.timeout(60_000),
-  });
-  const buffer = new Uint8Array(await response.arrayBuffer());
-  const type = response.headers.get("content-type") ?? "";
-  const parts = type.includes("multipart/") ? parseMultipart(buffer, type) : [];
-  const xmlText = parts.length
-    ? new TextDecoder().decode(parts[0].body)
-    : new TextDecoder().decode(buffer);
-  if (!response.ok) {
-    throw new HttpError(502, soapFault(xmlText) || `ФЕРЗЛ ответил HTTP ${response.status} на ${url}`);
-  }
-  const fault = soapFault(xmlText);
-  if (/fault/i.test(xmlText) && fault) throw new HttpError(502, fault);
-  return { xml: xmlText, parts };
-}
-
 const SHOWCASE_SERVICE = "mpiAsyncOperationsServiceWs";
 
-export function showcaseCalls(_cardOrigin: string, moOrigin: string): Array<{ endpoint: string; namespace: string }> {
+function tfomsCall(origin: string, version: string): ShowcaseCall {
+  return {
+    endpoint: `${origin}/erzl/api/t-foms/integration/ws/${version}/wsdl/${SHOWCASE_SERVICE}`,
+    version,
+    shape: "tfoms",
+  };
+}
+
+export function showcaseCalls(cardOrigin: string, moOrigin: string): ShowcaseCall[] {
   return [
+    tfomsCall(cardOrigin, "24.1.2"),
+    tfomsCall(cardOrigin, "24.2.6"),
+    tfomsCall(moOrigin, "24.2.6"),
+    tfomsCall(moOrigin, "24.1.2"),
     {
       endpoint: `${moOrigin}/erzl/api/mo/ws/26.2.2/${SHOWCASE_SERVICE}`,
-      namespace: "http://ffoms.ru/types/26.2.2/mpiAsyncOperationsSchema",
+      version: "26.2.2",
+      shape: "mo",
     },
   ];
 }
 
+function showcaseAction(call: ShowcaseCall, method: "start" | "poll"): string {
+  const who = call.shape === "mo" ? "mo" : "tfoms";
+  const name = method === "start" ? "getViewDataAttachStart" : "getViewDataAttachPoll";
+  return `http://ffoms.ru/services/${who}/${name}`;
+}
+
+function briefBody(xmlText: string): string {
+  return xmlText.replace(/\s+/g, " ").trim().slice(0, 220);
+}
+
 async function postShowcase(
   config: AppConfig,
-  build: (namespace: string) => string,
+  method: "start" | "poll",
+  build: (call: ShowcaseCall) => string,
 ): Promise<{ xml: string; parts: ReturnType<typeof parseMultipart> }> {
-  if (namespaceCache && endpointCache) {
-    return postSoap(config, SHOWCASE_SERVICE, build(namespaceCache), endpointCache);
-  }
+  const calls = showcaseCache ? [showcaseCache] : showcaseCalls(PD20_SOAP, moHost(config.contour));
   const failures: string[] = [];
-  for (const call of showcaseCalls(PD20_SOAP, moHost(config.contour))) {
+  for (const call of calls) {
     const token = await accessToken(config);
     const response = await ferzlFetch(call.endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "text/xml; charset=utf-8",
+        SOAPAction: `"${showcaseAction(call, method)}"`,
       },
-      body: build(call.namespace),
-      redirect: "manual",
-      signal: AbortSignal.timeout(12_000),
+      body: build(call),
+      signal: AbortSignal.timeout(60_000),
     });
     const buffer = new Uint8Array(await response.arrayBuffer());
     const type = response.headers.get("content-type") ?? "";
@@ -320,20 +309,20 @@ async function postShowcase(
       ? new TextDecoder().decode(parts[0].body)
       : new TextDecoder().decode(buffer);
     if (response.status === 404) {
-      failures.push(`404 ${call.endpoint}`);
+      failures.push(`404 ${call.endpoint} ${briefBody(xmlText)}`);
+      showcaseCache = null;
       continue;
     }
-    namespaceCache = call.namespace;
-    endpointCache = call.endpoint;
+    showcaseCache = call;
     if (!response.ok) {
-      const detail = soapFault(xmlText) || xmlText.replace(/\s+/g, " ").slice(0, 300);
+      const detail = soapFault(xmlText) || briefBody(xmlText);
       throw new HttpError(502, `ФЕРЗЛ ответил HTTP ${response.status} на ${call.endpoint}. ${detail}`);
     }
     const fault = soapFault(xmlText);
     if (/fault/i.test(xmlText) && fault) throw new HttpError(502, fault);
     return { xml: xmlText, parts };
   }
-  throw new HttpError(502, `Витрина не найдена: ${failures.join("; ")}`);
+  throw new HttpError(502, `Витрина не найдена. ${failures.join(" | ")}`);
 }
 
 export async function startAttachView(
@@ -342,8 +331,14 @@ export async function startAttachView(
   criteria: Criterion[],
   config = runtimeConfig(),
 ): Promise<string> {
-  const response = await postShowcase(config, (namespace) =>
-    buildAttachStart(namespace, externalRequestId, dt, criteria),
+  if (criteria.length === 0) {
+    throw new HttpError(
+      400,
+      "Схема ТФОМС требует хотя бы один критерий: ОКАТО СМО, ОКАТО МО, код МО или код СМО. Профиль area_type в этой схеме нет.",
+    );
+  }
+  const response = await postShowcase(config, "start", (call) =>
+    buildAttachStart(call.version, externalRequestId, dt, criteria, call.shape),
   );
   const token = localText(response.xml, "opToken");
   if (!token) {
@@ -358,8 +353,8 @@ export async function pollAttachView(
   opToken: string,
   config = runtimeConfig(),
 ): Promise<{ status: string; csv: string | null; error: string }> {
-  const response = await postShowcase(config, (namespace) =>
-    buildAttachPoll(namespace, externalRequestId, opToken),
+  const response = await postShowcase(config, "poll", (call) =>
+    buildAttachPoll(call.version, externalRequestId, opToken),
   );
   const status = localText(response.xml, "processingStatus") || "PROCESSING";
   const error = localText(response.xml, "message");
@@ -401,6 +396,5 @@ export function resetTokenCache(): void {
   sessionCreds = null;
   tokenState = null;
   failedGrants = 0;
-  namespaceCache = "";
-  endpointCache = "";
+  showcaseCache = null;
 }

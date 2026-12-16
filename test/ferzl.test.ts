@@ -39,17 +39,21 @@ test("адрес витрины остаётся ferzl.ffoms.gov.ru, карто�
   }
 });
 
-test("витрина идёт на адрес, который с токеном ответил 500, а не 404", () => {
+test("витрина ТФОМС идёт туда же, куда карточка 24.1.2", () => {
   const calls = showcaseCalls(
     "https://client-iam.prod.pd20.foms.gtp",
     "https://ferzl.ffoms.gov.ru",
   );
-  assert.equal(calls.length, 1);
   assert.equal(
     calls[0].endpoint,
+    "https://client-iam.prod.pd20.foms.gtp/erzl/api/t-foms/integration/ws/24.1.2/wsdl/mpiAsyncOperationsServiceWs",
+  );
+  assert.equal(calls[0].version, "24.1.2");
+  assert.equal(calls[0].shape, "tfoms");
+  assert.equal(
+    calls.at(-1)?.endpoint,
     "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/mpiAsyncOperationsServiceWs",
   );
-  assert.equal(calls[0].namespace, "http://ffoms.ru/types/26.2.2/mpiAsyncOperationsSchema");
 });
 
 test("витрина за март запрашивается первым апреля", () => {
@@ -117,14 +121,23 @@ test("чужой сайт не меняет состояние", () => {
   assert.equal(bare?.status, 403);
 });
 
-test("конверт витрины содержит dt и критерий из приложения 3.2", () => {
-  const xml = buildAttachStart("urn:test", "11111111-1111-1111-1111-111111111111", "2026-12-01", [
-    { field: "area_type", op: "eq", value: "1" },
+test("конверт витрины повторяет элемент getViewDataAttachStartRequest из WSDL ТФОМС", () => {
+  const xml = buildAttachStart("24.1.2", "11111111-1111-1111-1111-111111111111", "2026-12-01", [
+    { field: "smo_okato", op: "eq", value: "71100" },
   ]);
-  assert.match(xml, /getViewDataAttachStart/);
+  assert.match(xml, /<tns:getViewDataAttachStartRequest>/);
+  assert.match(xml, /xmlns:tns="http:\/\/ffoms.ru\/types\/24.1.2\/mpiAsyncOperationsSchema"/);
+  assert.match(xml, /xmlns:com="http:\/\/ffoms.ru\/types\/24.1.2\/commonTypes"/);
+  assert.match(xml, /<com:externalRequestId>11111111-1111-1111-1111-111111111111<\/com:externalRequestId>/);
   assert.match(xml, /<tns:dt>2026-12-01<\/tns:dt>/);
-  assert.match(xml, /<tns:fieldNameAttached>area_type<\/tns:fieldNameAttached>/);
+  assert.match(xml, /<tns:fieldNameAttached>smo_okato<\/tns:fieldNameAttached>/);
   assert.match(xml, /<tns:logicOperation>0<\/tns:logicOperation>/);
+  assert.doesNotMatch(xml, /<tns:criteries>/);
+  const mo = buildAttachStart("26.2.2", "11111111-1111-1111-1111-111111111111", "2026-12-01", [
+    { field: "smo_okato", op: "eq", value: "71100" },
+  ], "mo");
+  assert.match(mo, /<tns:criteries>/);
+  assert.match(mo, /xmlns:tns="http:\/\/ffoms.ru\/types\/26.2.2\/mpiAsyncOperationsSchema"/);
 });
 
 test("ответ getPersonData читается по локальным именам", () => {
