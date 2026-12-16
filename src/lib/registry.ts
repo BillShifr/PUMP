@@ -9,7 +9,7 @@ import {
 } from "./domain";
 import { HttpError } from "./guard";
 import { hashPassword, hashToken, newSessionToken, verifyPassword } from "./passwords";
-import { fetchPerson, pd20Status, pollAttachView, runtimeConfig, startAttachView } from "./ferzl/client";
+import { fetchPerson, pd20Status, pollAttachView, runtimeConfig, startAttachView, warmToken } from "./ferzl/client";
 import { parseShowcaseCsv, type ShowcaseRow } from "./ferzl/csv";
 import { findFixture, mockShowcase } from "./ferzl/fixture";
 import type { PersonCard } from "./ferzl/soap";
@@ -758,6 +758,7 @@ export async function overview(user: SessionUser) {
      ORDER BY finished_at DESC LIMIT 1`,
     [user.organizationId],
   );
+  await warmToken();
   const config = runtimeConfig();
   const pd20 = pd20Status();
   return {

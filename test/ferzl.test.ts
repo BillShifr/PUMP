@@ -49,7 +49,9 @@ test("витрина сначала идёт на базу из рабочего
     "https://client-iam.prod.pd20.foms.gtp/erzl/api/mo/ws/24.1.2/wsdl/mpiAsyncOperationsServiceWs",
   );
   assert.equal(calls[0].namespace, "http://ffoms.ru/types/24.1.2/mpiAsyncOperationsSchema");
-  assert.match(calls[1].endpoint, /t-foms\/integration\/ws\/24\.1\.2\/wsdl/);
+  assert.ok(calls.some((call) => call.endpoint.includes("t-foms/integration/ws/24.1.2/wsdl")));
+  assert.ok(calls.some((call) => call.endpoint.includes("/mo/ws/26.2.2/")));
+  assert.ok(calls.length > 8);
 });
 
 test("витрина за март запрашивается первым апреля", () => {

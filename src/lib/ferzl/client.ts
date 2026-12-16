@@ -55,16 +55,32 @@ export function runtimeConfig(): AppConfig {
   };
 }
 
+let startupTokenError = "";
+
+export async function warmToken(): Promise<void> {
+  const config = runtimeConfig();
+  if (!liveCredentialsReady(config)) return;
+  if (tokenState && tokenState.exp > Date.now() + 60_000) return;
+  try {
+    await accessToken(config);
+    startupTokenError = "";
+  } catch (error) {
+    startupTokenError = error instanceof Error ? error.message : "токен не получен";
+  }
+}
+
 export function pd20Status() {
   const config = runtimeConfig();
-  const connected = Boolean(sessionCreds && tokenState && tokenState.exp > Date.now());
+  const login = sessionCreds?.username || config.ptuzLogin;
+  const connected = Boolean(login && tokenState && tokenState.exp > Date.now());
   return {
     connected,
-    login: sessionCreds?.username ?? "",
+    login,
     expiresAt: connected && tokenState ? new Date(tokenState.exp).toISOString() : null,
     tokenUrl: iamTokenUrl("prod"),
     soapHost: PD20_SOAP,
     apiVersion: config.apiVersion,
+    error: connected ? "" : startupTokenError,
   };
 }
 
@@ -269,23 +285,27 @@ async function postSoap(
 const SHOWCASE_SERVICE = "mpiAsyncOperationsServiceWs";
 
 export function showcaseCalls(cardOrigin: string, moOrigin: string): Array<{ endpoint: string; namespace: string }> {
-  const version = "24.1.2";
-  const namespace = `http://ffoms.ru/types/${version}/mpiAsyncOperationsSchema`;
+  const versions = ["24.1.2", "26.2.2", "24.3.3", "26.2.3"];
   const service = SHOWCASE_SERVICE;
-  return [
-    {
-      endpoint: `${cardOrigin}/erzl/api/mo/ws/${version}/wsdl/${service}`,
-      namespace,
-    },
-    {
+  const calls: Array<{ endpoint: string; namespace: string }> = [];
+  for (const version of versions) {
+    const namespace = `http://ffoms.ru/types/${version}/mpiAsyncOperationsSchema`;
+    for (const origin of [cardOrigin, moOrigin]) {
+      calls.push({
+        endpoint: `${origin}/erzl/api/mo/ws/${version}/wsdl/${service}`,
+        namespace,
+      });
+      calls.push({
+        endpoint: `${origin}/erzl/api/mo/ws/${version}/${service}`,
+        namespace,
+      });
+    }
+    calls.push({
       endpoint: `${cardOrigin}/erzl/api/t-foms/integration/ws/${version}/wsdl/${service}`,
       namespace,
-    },
-    {
-      endpoint: `${moOrigin}/erzl/api/mo/ws/${version}/wsdl/${service}`,
-      namespace,
-    },
-  ];
+    });
+  }
+  return calls;
 }
 
 async function postShowcase(
@@ -306,7 +326,7 @@ async function postShowcase(
       },
       body: build(call.namespace),
       redirect: "manual",
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(12_000),
     });
     const buffer = new Uint8Array(await response.arrayBuffer());
     const type = response.headers.get("content-type") ?? "";

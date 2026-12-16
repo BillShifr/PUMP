@@ -26,6 +26,7 @@ type Pd20 = {
   expiresAt: string | null;
   tokenUrl: string;
   soapHost: string;
+  error?: string;
 };
 
 type Overview = {
@@ -187,38 +188,48 @@ function Showcase() {
         <h1 className="text-2xl font-medium">{overview?.organization.name ?? "Витрина прикрепления"}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
           Токен запрашивается у промышленного PD20, не у тестового PD15. Карточка после входа идёт на {pd20?.soapHost ?? "client-iam.prod.pd20.foms.gtp"}, витрина — на https://ferzl.ffoms.gov.ru.
-          Сейчас {pd20?.connected ? `есть токен PD20 для ${pd20.login}` : "живого токена нет: введите учётные данные ниже"}.
+          Сейчас {pd20?.connected ? `токен PD20 уже есть для ${pd20.login}` : "токена нет"}.
           В массиве {overview?.attached ?? total} прикреплений и {overview?.insured ?? "…"} карточек.
         </p>
       </div>
       <form className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2" autoComplete="off" onSubmit={connect}>
         <div className="sm:col-span-2">
-          <h2 className="text-base font-medium">Вход в PD20</h2>
+          <h2 className="text-base font-medium">Токен PD20</h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Адрес токена: {pd20?.tokenUrl ?? "https://auth.ffoms.gov.ru/auth/realms/FomsAuth/protocol/openid-connect/token"}.
-            Значения уходят один раз на сервер и в базу не пишутся.
+            Учётка вводится при запуске программы. Пока токен жив, форма скрыта. Когда срок кончится, поля появятся снова.
           </p>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="client-id">Client ID</Label>
-          <Input id="client-id" name="ferzl-client-id" autoComplete="off" value={clientId} onChange={(event) => setClientId(event.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="client-secret">Client Secret</Label>
-          <Input id="client-secret" name="ferzl-client-secret" type="password" autoComplete="new-password" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="ptuz-login">Логин ПТУЗ</Label>
-          <Input id="ptuz-login" name="ferzl-username" autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="ptuz-password">Пароль ПТУЗ</Label>
-          <Input id="ptuz-password" name="ferzl-password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
-        </div>
+        {pd20?.connected ? (
+          <p className="text-sm sm:col-span-2">
+            Токен для {pd20.login} действует
+            {pd20.expiresAt ? ` до ${new Date(pd20.expiresAt).toLocaleString("ru-RU")}` : ""}.
+          </p>
+        ) : (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor="client-id">Client ID</Label>
+              <Input id="client-id" name="ferzl-client-id" autoComplete="off" value={clientId} onChange={(event) => setClientId(event.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="client-secret">Client Secret</Label>
+              <Input id="client-secret" name="ferzl-client-secret" type="password" autoComplete="new-password" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ptuz-login">Логин ПТУЗ</Label>
+              <Input id="ptuz-login" name="ferzl-username" autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ptuz-password">Пароль ПТУЗ</Label>
+              <Input id="ptuz-password" name="ferzl-password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+            </div>
+          </>
+        )}
         <div className="flex flex-wrap gap-2 sm:col-span-2">
-          <Button type="submit" disabled={tokenPending}>
-            {tokenPending ? "Запрашиваем токен…" : "Получить токен PD20"}
-          </Button>
+          {pd20?.connected ? null : (
+            <Button type="submit" disabled={tokenPending}>
+              {tokenPending ? "Запрашиваем токен…" : "Получить токен PD20"}
+            </Button>
+          )}
           {pd20?.connected ? (
             <Button type="button" variant="outline" onClick={disconnect}>
               Сбросить токен
@@ -226,6 +237,7 @@ function Showcase() {
           ) : null}
         </div>
         {tokenNote ? <p className="text-sm text-muted-foreground sm:col-span-2">{tokenNote}</p> : null}
+        {pd20?.error ? <p className="text-sm text-destructive sm:col-span-2">{pd20.error}</p> : null}
         {tokenError ? <p className="text-sm text-destructive sm:col-span-2">{tokenError}</p> : null}
       </form>
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
