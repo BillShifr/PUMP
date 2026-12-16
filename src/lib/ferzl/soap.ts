@@ -224,22 +224,60 @@ function boundaryOf(contentType: string, bytes: Uint8Array): string | null {
   return sniffed ? sniffed[1] : null;
 }
 
+function latin1(text: string): Uint8Array {
+  return Uint8Array.from(text, (char) => char.charCodeAt(0));
+}
+
+function findBytes(haystack: Uint8Array, needle: Uint8Array, from: number): number {
+  for (let index = from; index <= haystack.length - needle.length; index += 1) {
+    let same = true;
+    for (let offset = 0; offset < needle.length; offset += 1) {
+      if (haystack[index + offset] !== needle[offset]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return index;
+  }
+  return -1;
+}
+
+function findBoundary(bytes: Uint8Array, marker: Uint8Array, from: number): number {
+  let cursor = from;
+  while (cursor <= bytes.length - marker.length) {
+    const found = findBytes(bytes, marker, cursor);
+    if (found < 0) return -1;
+    if (found === 0 || bytes[found - 1] === 0x0a) return found;
+    cursor = found + 1;
+  }
+  return -1;
+}
+
 export function parseMultipart(bytes: Uint8Array, contentType: string): MimePart[] {
   const boundary = boundaryOf(contentType, bytes);
   if (!boundary) return [];
-  const text = new TextDecoder("latin1").decode(bytes);
-  if (!text.includes(`--${boundary}`)) return [];
-  const chunks = text.split(`--${boundary}`).slice(1);
+  const marker = latin1(`--${boundary}`);
   const parts: MimePart[] = [];
-  for (const chunk of chunks) {
-    if (chunk.startsWith("--")) continue;
-    const trimmed = chunk.replace(/^\r?\n/, "");
-    const end = headerEnd(trimmed);
-    if (!end || !/content-|mime-version/i.test(trimmed.slice(0, end.at))) continue;
-    const headers = trimmed.slice(0, end.at);
-    const raw = trimmed.slice(end.at + end.length).replace(/\r?\n$/, "");
-    const body = Uint8Array.from(raw, (char) => char.charCodeAt(0));
-    parts.push({ headers, body });
+  let at = findBoundary(bytes, marker, 0);
+  while (at >= 0) {
+    let start = at + marker.length;
+    if (bytes[start] === 0x2d && bytes[start + 1] === 0x2d) break;
+    if (bytes[start] === 0x0d) start += 1;
+    if (bytes[start] === 0x0a) start += 1;
+    const next = findBoundary(bytes, marker, start);
+    if (next < 0) break;
+    let end = next;
+    if (end >= 2 && bytes[end - 2] === 0x0d && bytes[end - 1] === 0x0a) end -= 2;
+    else if (end >= 1 && bytes[end - 1] === 0x0a) end -= 1;
+    const chunk = bytes.slice(start, end);
+    const split = headerEnd(new TextDecoder("latin1").decode(chunk));
+    if (split) {
+      const headers = new TextDecoder("latin1").decode(chunk.slice(0, split.at));
+      if (/content-|mime-version/i.test(headers)) {
+        parts.push({ headers, body: chunk.slice(split.at + split.length) });
+      }
+    }
+    at = next;
   }
   return parts;
 }
@@ -250,6 +288,12 @@ export function soapPart(parts: MimePart[]): MimePart | null {
     parts.find((part) => part.body[0] === 0x3c) ??
     null
   );
+}
+
+function decodePart(part: MimePart): Uint8Array {
+  if (!/content-transfer-encoding:\s*base64/i.test(part.headers)) return part.body;
+  const text = new TextDecoder("latin1").decode(part.body).replace(/\s/g, "");
+  return Uint8Array.from(Buffer.from(text, "base64"));
 }
 
 function cidToken(value: string): string {
@@ -270,9 +314,12 @@ export function contentBytes(xml: string, parts: MimePart[]): Uint8Array | null 
       const header = /content-id:\s*<?([^>\r\n]+)>?/i.exec(item.headers);
       return header ? cidToken(header[1]) === wanted : item.headers.toLowerCase().includes(wanted);
     });
-    if (part) return part.body;
-    const zip = parts.find((item) => item.body[0] === 0x50 && item.body[1] === 0x4b);
-    if (zip) return zip.body;
+    if (part) return decodePart(part);
+    const zip = parts.find((item) => {
+      const body = decodePart(item);
+      return body[0] === 0x50 && body[1] === 0x4b;
+    });
+    if (zip) return decodePart(zip);
     throw new Error(`В ответе MTOM нет части ${include[1]}. Частей в ответе: ${parts.length}.`);
   }
   const content = localText(xml, "content");

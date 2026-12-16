@@ -586,9 +586,9 @@ export async function continuePull(
     const message = error instanceof Error ? error.message : "Ошибка опроса витрины";
     await query(
       `UPDATE pulls
-       SET status = 'processing', error_message = $2, checked_at = now(), finished_at = NULL
+       SET status = 'processing', error_message = $2, ferzl_status = $3, checked_at = now(), finished_at = NULL
        WHERE id = $1`,
-      [id, message],
+      [id, message, /zip|literal|MTOM|архив/i.test(message) ? "файл пришёл, не прочитан" : "ошибка опроса"],
     );
   }
   return (await pullById(user, id))!;

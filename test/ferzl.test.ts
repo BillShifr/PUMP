@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { zipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
 import { errorChain, explainNetwork, showcaseCalls } from "../src/lib/ferzl/client";
 import { describeCriteria, keepShowcaseRow, matchesCriteria, periodBefore, remoteCriteria, showcaseCriteria, snapshotForMonth } from "../src/lib/domain";
@@ -68,6 +68,27 @@ test("витрина ТФОМС идёт туда же, куда карточк�
     calls.at(-1)?.endpoint,
     "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/mpiAsyncOperationsServiceWs",
   );
+});
+
+test("zip из MIME-части распаковывается теми же байтами", () => {
+  const csv = new TextEncoder().encode("10.2026;1234567890123456\n");
+  const zipped = zipSync({ "attach.csv": csv });
+  const boundary = "99307e29-19a8-4d7d-9635-94441769171f";
+  const preamble = `--${boundary}\r\nContent-Type: application/xop+xml\r\nContent-ID: <root>\r\n\r\n<xop:Include href="cid:${boundary}%40ffoms.ru"/>\r\n`;
+  const attachment = `--${boundary}\r\nContent-ID: <${boundary}@ffoms.ru>\r\nContent-Type: application/zip\r\n\r\n`;
+  const closing = `\r\n--${boundary}--\r\n`;
+  const bytes = new Uint8Array(preamble.length + attachment.length + zipped.length + closing.length);
+  let offset = 0;
+  for (const piece of [preamble, attachment]) {
+    for (let index = 0; index < piece.length; index += 1) bytes[offset++] = piece.charCodeAt(index);
+  }
+  bytes.set(zipped, offset);
+  offset += zipped.length;
+  for (let index = 0; index < closing.length; index += 1) bytes[offset++] = closing.charCodeAt(index);
+  const parts = parseMultipart(bytes, `multipart/related; boundary="${boundary}"`);
+  const xml = new TextDecoder().decode(parts[0].body);
+  const unpacked = unzipSync(contentBytes(xml, parts) ?? new Uint8Array());
+  assert.equal(new TextDecoder().decode(unpacked["attach.csv"]), "10.2026;1234567890123456\n");
 });
 
 test("MTOM с переносами LF и type перед boundary разбирается на две части", () => {
