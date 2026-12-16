@@ -39,17 +39,17 @@ test("адрес витрины остаётся ferzl.ffoms.gov.ru, карто�
   }
 });
 
-test("витрина сначала идёт на актуальную версию МО 26.2.2 тем же видом адреса, что рабочий клиент", () => {
-  const calls = showcaseCalls("https://ferzl.ffoms.gov.ru");
+test("витрина сначала идёт на базу из рабочего клиента и версию 24.1.2", () => {
+  const calls = showcaseCalls(
+    "https://client-iam.prod.pd20.foms.gtp",
+    "https://ferzl.ffoms.gov.ru",
+  );
   assert.equal(
     calls[0].endpoint,
-    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/wsdl/mpiAsyncOperationsServiceWs",
+    "https://client-iam.prod.pd20.foms.gtp/erzl/api/mo/ws/24.1.2/wsdl/mpiAsyncOperationsServiceWs",
   );
-  assert.equal(calls[0].namespace, "http://ffoms.ru/types/26.2.2/mpiAsyncOperationsSchema");
-  assert.equal(
-    calls[2].endpoint,
-    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/24.1.2/wsdl/mpiAsyncOperationsServiceWs",
-  );
+  assert.equal(calls[0].namespace, "http://ffoms.ru/types/24.1.2/mpiAsyncOperationsSchema");
+  assert.match(calls[1].endpoint, /t-foms\/integration\/ws\/24\.1\.2\/wsdl/);
 });
 
 test("витрина за март запрашивается первым апреля", () => {

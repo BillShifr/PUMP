@@ -268,21 +268,24 @@ async function postSoap(
 
 const SHOWCASE_SERVICE = "mpiAsyncOperationsServiceWs";
 
-export function showcaseCalls(origin: string): Array<{ endpoint: string; namespace: string }> {
-  const versions = ["26.2.2", "24.1.2"];
-  const calls = [];
-  for (const version of versions) {
-    const namespace = `http://ffoms.ru/types/${version}/mpiAsyncOperationsSchema`;
-    calls.push({
-      endpoint: `${origin}/erzl/api/mo/ws/${version}/wsdl/${SHOWCASE_SERVICE}`,
+export function showcaseCalls(cardOrigin: string, moOrigin: string): Array<{ endpoint: string; namespace: string }> {
+  const version = "24.1.2";
+  const namespace = `http://ffoms.ru/types/${version}/mpiAsyncOperationsSchema`;
+  const service = SHOWCASE_SERVICE;
+  return [
+    {
+      endpoint: `${cardOrigin}/erzl/api/mo/ws/${version}/wsdl/${service}`,
       namespace,
-    });
-    calls.push({
-      endpoint: `${origin}/erzl/api/mo/ws/${version}/${SHOWCASE_SERVICE}`,
+    },
+    {
+      endpoint: `${cardOrigin}/erzl/api/t-foms/integration/ws/${version}/wsdl/${service}`,
       namespace,
-    });
-  }
-  return calls;
+    },
+    {
+      endpoint: `${moOrigin}/erzl/api/mo/ws/${version}/wsdl/${service}`,
+      namespace,
+    },
+  ];
 }
 
 async function postShowcase(
@@ -292,9 +295,8 @@ async function postShowcase(
   if (namespaceCache && endpointCache) {
     return postSoap(config, SHOWCASE_SERVICE, build(namespaceCache), endpointCache);
   }
-  const origin = moHost(config.contour);
   const failures: string[] = [];
-  for (const call of showcaseCalls(origin)) {
+  for (const call of showcaseCalls(PD20_SOAP, moHost(config.contour))) {
     const token = await accessToken(config);
     const response = await ferzlFetch(call.endpoint, {
       method: "POST",
