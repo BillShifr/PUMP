@@ -3,6 +3,7 @@ import {
   appConfig,
   iamTokenUrl,
   liveCredentialsReady,
+  moHost,
   moServiceUrl,
   personServiceUrl,
   type AppConfig,
@@ -39,6 +40,7 @@ let tokenState: TokenState | null = null;
 let sessionCreds: SessionCreds | null = null;
 let failedGrants = 0;
 let namespaceCache = "";
+let endpointCache = "";
 
 export function runtimeConfig(): AppConfig {
   const config = appConfig();
@@ -173,6 +175,7 @@ export async function connectProd(input: {
     tokenState = state;
     failedGrants = 0;
     namespaceCache = "";
+    endpointCache = "";
     return {
       expiresIn: Math.max(0, Math.round((state.exp - Date.now()) / 1000)),
       login: username,
@@ -198,6 +201,7 @@ export function forgetProd(): void {
   sessionCreds = null;
   tokenState = null;
   namespaceCache = "";
+  endpointCache = "";
 }
 
 export async function accessToken(config = runtimeConfig()): Promise<string> {
@@ -236,9 +240,10 @@ async function postSoap(
   config: AppConfig,
   service: string,
   xml: string,
+  endpoint = moEndpoint(config, service),
 ): Promise<{ xml: string; parts: ReturnType<typeof parseMultipart> }> {
   const token = await accessToken(config);
-  const url = moEndpoint(config, service);
+  const url = endpoint;
   const response = await ferzlFetch(url, {
     method: "POST",
     headers: {
@@ -262,29 +267,61 @@ async function postSoap(
   return { xml: xmlText, parts };
 }
 
-export async function serviceNamespace(config: AppConfig, service: string): Promise<string> {
-  if (config.soapNs) return config.soapNs;
-  if (namespaceCache) return namespaceCache;
-  const endpoint = moEndpoint(config, service);
+function showcaseVersions(config: AppConfig): string[] {
+  return [...new Set([config.apiVersion, "26.2.3", "24.3.3", "24.2.6"].filter(Boolean))];
+}
+
+function wsdlCandidates(config: AppConfig, service: string): string[] {
+  const host = moHost(config.contour);
+  const urls: string[] = [];
+  for (const version of showcaseVersions(config)) {
+    urls.push(`${host}/erzl/api/mo/ws/${version}/${service}?wsdl`);
+    urls.push(`${host}/erzl/api/mo/ws/${version}/wsdl/${service}.wsdl`);
+    urls.push(`${host}/erzl/api/ws/${version}/wsdl/${service}.wsdl`);
+  }
+  return urls;
+}
+
+function endpointFromWsdl(url: string, service: string): string {
+  const clean = url.split("?")[0];
+  if (clean.endsWith(`/wsdl/${service}.wsdl`)) {
+    return clean.replace(`/wsdl/${service}.wsdl`, `/${service}`);
+  }
+  return clean;
+}
+
+export async function serviceNamespace(
+  config: AppConfig,
+  service: string,
+): Promise<{ namespace: string; endpoint: string }> {
+  const fallback = moEndpoint(config, service);
+  if (config.soapNs) return { namespace: config.soapNs, endpoint: fallback };
+  if (namespaceCache && endpointCache) {
+    return { namespace: namespaceCache, endpoint: endpointCache };
+  }
   const token = await accessToken(config);
-  const candidates = [
-    `${endpoint}?wsdl`,
-    endpoint.replace(/\/([^/]+)$/, "/wsdl/$1.wsdl"),
-  ];
-  for (const url of candidates) {
+  let lastStatus = "нет ответа";
+  for (const url of wsdlCandidates(config, service)) {
     const response = await ferzlFetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "text/xml, application/xml, */*",
+      },
+      redirect: "manual",
       signal: AbortSignal.timeout(20_000),
     });
+    lastStatus = `HTTP ${response.status} ${url}`;
+    if (response.status >= 300 && response.status < 400) continue;
     if (!response.ok) continue;
     const text = await response.text();
     if (!text.includes("targetNamespace")) continue;
     namespaceCache = targetNamespace(text);
-    return namespaceCache;
+    endpointCache = endpointFromWsdl(url, service);
+    return { namespace: namespaceCache, endpoint: endpointCache };
   }
   throw new HttpError(
     502,
-    `Не удалось прочитать targetNamespace из WSDL ${endpoint}. Задайте FERZL_SOAP_NS, если описание сервиса открывается в браузере.`,
+    `Описание сервиса витрины не прочитано (${lastStatus}). Шлюз без WSDL отдает страницу входа. Задайте FERZL_SOAP_NS, если описание открывается отдельно.`,
   );
 }
 
@@ -294,9 +331,9 @@ export async function startAttachView(
   criteria: Criterion[],
   config = runtimeConfig(),
 ): Promise<string> {
-  const namespace = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
-  const xml = buildAttachStart(namespace, externalRequestId, dt, criteria);
-  const response = await postSoap(config, "mpiAsyncOperationsServiceWs", xml);
+  const location = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
+  const xml = buildAttachStart(location.namespace, externalRequestId, dt, criteria);
+  const response = await postSoap(config, "mpiAsyncOperationsServiceWs", xml, location.endpoint);
   const token = localText(response.xml, "opToken");
   if (!token) {
     const error = localText(response.xml, "message");
@@ -310,9 +347,9 @@ export async function pollAttachView(
   opToken: string,
   config = runtimeConfig(),
 ): Promise<{ status: string; csv: string | null; error: string }> {
-  const namespace = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
-  const xml = buildAttachPoll(namespace, externalRequestId, opToken);
-  const response = await postSoap(config, "mpiAsyncOperationsServiceWs", xml);
+  const location = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
+  const xml = buildAttachPoll(location.namespace, externalRequestId, opToken);
+  const response = await postSoap(config, "mpiAsyncOperationsServiceWs", xml, location.endpoint);
   const status = localText(response.xml, "processingStatus") || "PROCESSING";
   const error = localText(response.xml, "message");
   if (status === "ERROR") return { status, csv: null, error: error || "Витрина завершилась с ошибкой." };
@@ -354,4 +391,5 @@ export function resetTokenCache(): void {
   tokenState = null;
   failedGrants = 0;
   namespaceCache = "";
+  endpointCache = "";
 }
