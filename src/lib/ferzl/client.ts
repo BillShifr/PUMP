@@ -32,7 +32,7 @@ function dispatcher(): Agent {
   if (!ferzlDispatcher || ferzlDispatcherInsecure !== insecure) {
     ferzlDispatcher = new Agent({
       connect: { rejectUnauthorized: !insecure, family: 4 },
-      connectTimeout: 20_000,
+      connectTimeout: 45_000,
       headersTimeout: 60_000,
       bodyTimeout: 180_000,
     });
@@ -55,7 +55,7 @@ export function errorChain(error: unknown): string {
 
 export async function explainNetwork(error: unknown): Promise<string> {
   const text = errorChain(error);
-  if (!/auth\.ffoms\.gov\.ru|timeout|ECONN|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(text)) return text;
+  if (!/auth\.ffoms\.gov\.ru|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(text)) return text;
   try {
     const found = await lookup("auth.ffoms.gov.ru", { family: 4 });
     return `${text} С этой машины имя auth.ffoms.gov.ru смотрит на ${found.address}. ViPNet Client должен быть запущен: в другом окне PowerShell выполните Test-NetConnection ${found.address} -Port 443.`;
@@ -100,6 +100,7 @@ export function runtimeConfig(): AppConfig {
 
 let startupTokenError = "";
 let warmAttemptAt = 0;
+let tokenFlight: Promise<string> | null = null;
 
 export async function warmToken(): Promise<void> {
   const config = runtimeConfig();
@@ -155,7 +156,7 @@ async function tokenRequest(config: AppConfig, fields: Record<string, string>): 
       client_secret: config.clientSecret,
       ...fields,
     }),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(45_000),
   });
   const payload = (await response.json().catch(() => ({}))) as {
     access_token?: string;
@@ -277,6 +278,16 @@ export async function accessToken(config = runtimeConfig()): Promise<string> {
     throw new HttpError(409, "Введите client_id, client_secret, логин и пароль ПТУЗ в форме PD20.");
   }
   if (tokenState && tokenState.exp > Date.now() + 5 * 60_000) return tokenState.access;
+  if (!tokenFlight) {
+    tokenFlight = requestAccess(config).finally(() => {
+      tokenFlight = null;
+    });
+  }
+  return tokenFlight;
+}
+
+async function requestAccess(config: AppConfig): Promise<string> {
+  if (tokenState && tokenState.exp > Date.now() + 5 * 60_000) return tokenState.access;
   if (tokenState?.refresh) {
     try {
       tokenState = await tokenRequest(config, {
@@ -348,7 +359,9 @@ async function postShowcase(
   const failures: string[] = [];
   for (const call of calls) {
     const token = await accessToken(config);
-    const response = await ferzlFetch(call.endpoint, {
+    let response: Response;
+    try {
+      response = await ferzlFetch(call.endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -356,8 +369,11 @@ async function postShowcase(
         SOAPAction: `"${showcaseAction(call, method)}"`,
       },
       body: build(call),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(90_000),
     });
+    } catch (error) {
+      throw new HttpError(502, `Сервис витрины не ответил (${call.endpoint}): ${errorChain(error)}`);
+    }
     const buffer = new Uint8Array(await response.arrayBuffer());
     const type = response.headers.get("content-type") ?? "";
     const parts = type.includes("multipart/") ? parseMultipart(buffer, type) : [];

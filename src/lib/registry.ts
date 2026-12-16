@@ -476,10 +476,33 @@ async function runPull(
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : "Ошибка обмена с ФЕРЗЛ";
-    await query(
-      `UPDATE pulls SET status = 'error', error_message = $2, finished_at = now() WHERE id = $1`,
-      [id, message],
-    );
+    const previous = /предыдущ/i.test(message)
+      ? await one<{ id: string }>(
+          `SELECT id FROM pulls
+           WHERE organization_id = $1 AND op_token IS NOT NULL AND id <> $2
+           ORDER BY created_at DESC LIMIT 1`,
+          [user.organizationId, id],
+        )
+      : null;
+    const self = await one<{ op_token: string | null }>("SELECT op_token FROM pulls WHERE id = $1", [id]);
+    if (self?.op_token && !previous) {
+      await query(
+        `UPDATE pulls SET status = 'processing', error_message = $2, checked_at = now(), finished_at = NULL WHERE id = $1`,
+        [id, message],
+      );
+    } else {
+      await query(
+        `UPDATE pulls SET status = 'error', error_message = $2, finished_at = now() WHERE id = $1`,
+        [id, message],
+      );
+    }
+    if (previous) {
+      await query(
+        "UPDATE pulls SET status = 'processing', error_message = NULL, finished_at = NULL WHERE id = $1",
+        [previous.id],
+      );
+      return continuePull(user, previous.id);
+    }
   }
   return (await pullById(user, id))!;
 }
@@ -519,8 +542,14 @@ export async function continuePull(
     criteria: unknown;
   }>("SELECT * FROM pulls WHERE id = $1 AND organization_id = $2", [id, user.organizationId]);
   if (!pull) throw new HttpError(404, "Выгрузка не найдена.");
-  if (pull.status !== "processing" || pull.mode !== "live" || !pull.op_token) {
+  if (pull.status === "completed" || pull.status === "dismissed" || pull.mode !== "live" || !pull.op_token) {
     return (await pullById(user, id))!;
+  }
+  if (pull.status !== "processing") {
+    await query(
+      "UPDATE pulls SET status = 'processing', error_message = NULL, finished_at = NULL WHERE id = $1",
+      [id],
+    );
   }
   try {
     const polled = await pollAttachView(pull.external_request_id, pull.op_token);
@@ -556,7 +585,9 @@ export async function continuePull(
   } catch (error) {
     const message = error instanceof Error ? error.message : "Ошибка опроса витрины";
     await query(
-      "UPDATE pulls SET status = 'error', error_message = $2, finished_at = now() WHERE id = $1",
+      `UPDATE pulls
+       SET status = 'processing', error_message = $2, checked_at = now(), finished_at = NULL
+       WHERE id = $1`,
       [id, message],
     );
   }
@@ -577,6 +608,7 @@ function mapPull(row: Record<string, unknown>) {
     finishedAt: row.finished_at,
     checkedAt: row.checked_at,
     ferzlStatus: row.ferzl_status,
+    hasOpToken: Boolean(row.op_token),
     kind: row.kind,
   };
 }

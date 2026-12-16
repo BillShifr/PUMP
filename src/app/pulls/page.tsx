@@ -21,6 +21,7 @@ type Pull = {
   createdAt: string;
   checkedAt: string | null;
   ferzlStatus: string | null;
+  hasOpToken?: boolean;
 };
 
 export default function PullsPage() {
@@ -177,15 +178,12 @@ function Pulls() {
       ) : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {probe ? <p className="text-sm text-muted-foreground">{probe}</p> : null}
-      {items.filter((item) => item.status === "processing").map((item) => (
-        <JobCard key={item.id} item={item} busy={busyId === item.id} onAct={act} />
-      ))}
-      {items.filter((item) => item.status === "stopped").map((item) => (
+      {items.filter(isOpenJob).map((item) => (
         <JobCard key={item.id} item={item} busy={busyId === item.id} onAct={act} />
       ))}
       <ul className="space-y-2 text-sm">
         {items
-          .filter((item) => item.status !== "processing" && item.status !== "stopped")
+          .filter((item) => !isOpenJob(item))
           .map((item) => (
             <li key={item.id} className="rounded-lg border px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -216,12 +214,14 @@ function JobCard({
   busy: boolean;
   onAct: (id: string, action: "poll" | "stop" | "resume" | "dismiss") => void;
 }) {
-  const running = item.status === "processing";
+  const running = item.status === "processing" || Boolean(item.hasOpToken && item.status === "error");
   return (
     <section className="space-y-2 rounded-lg border px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         {running ? <span className="inline-block size-3 animate-pulse rounded-full bg-current" /> : null}
-        <h2 className="text-base font-medium">{running ? "Сейчас считается" : "Опрос остановлен"}</h2>
+        <h2 className="text-base font-medium">
+          {item.status === "processing" ? "Сейчас считается" : item.hasOpToken ? "Задание в ФЕРЗЛ ещё может идти" : "Опрос остановлен"}
+        </h2>
         <span className="text-sm text-muted-foreground">{item.dt?.slice(0, 10)}</span>
       </div>
       <p className="text-sm">{describeCriteria(asCriteria(item.criteria))}</p>
@@ -235,7 +235,7 @@ function JobCard({
         <Button size="sm" disabled={busy} onClick={() => onAct(item.id, running ? "poll" : "resume")}>
           {busy ? "Спрашиваем…" : running ? "Спросить сейчас" : "Проверить снова"}
         </Button>
-        {running ? (
+        {item.status === "processing" ? (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct(item.id, "stop")}>
             Прекратить опрос
           </Button>
@@ -265,6 +265,11 @@ function clock(value: string | null | undefined): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function isOpenJob(item: Pull): boolean {
+  if (item.status === "processing" || item.status === "stopped") return true;
+  return Boolean(item.hasOpToken) && item.status === "error";
 }
 
 function statusLabel(status: string): string {

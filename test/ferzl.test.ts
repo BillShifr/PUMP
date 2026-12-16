@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
-import { errorChain, showcaseCalls } from "../src/lib/ferzl/client";
+import { errorChain, explainNetwork, showcaseCalls } from "../src/lib/ferzl/client";
 import { describeCriteria, keepShowcaseRow, matchesCriteria, periodBefore, remoteCriteria, showcaseCriteria } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
@@ -37,6 +37,11 @@ test("адрес витрины остаётся ferzl.ffoms.gov.ru, карто�
   } finally {
     delete process.env.FERZL_SOAP_HOST;
   }
+});
+
+test("таймаут витрины не выдаётся за обрыв auth.ffoms.gov.ru", async () => {
+  const text = await explainNetwork(new Error("The operation was aborted due to timeout"));
+  assert.equal(text.includes("auth.ffoms.gov.ru"), false);
 });
 
 test("сетевая ошибка показывает таймаут порта 443, а не голое fetch failed", () => {
