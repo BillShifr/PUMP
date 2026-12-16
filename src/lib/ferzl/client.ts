@@ -269,18 +269,16 @@ async function postSoap(
 
 function wsdlCandidates(config: AppConfig, service: string): string[] {
   const host = moHost(config.contour);
-  // В описании веб-сервисов МО: актуальная версия вызова — 26.2.2.
-  // Файл схемы витрины лежит в каталоге /api/ws/26.2.3/wsdl/.
+  const version = "24.1.2";
   return [
-    `${host}/erzl/api/mo/ws/26.2.2/wsdl/${service}.wsdl`,
-    `${host}/erzl/api/mo/ws/26.2.2/${service}?wsdl`,
-    `${host}/erzl/api/ws/26.2.3/wsdl/${service}.wsdl`,
+    `${host}/erzl/api/mo/ws/${version}/wsdl/${service}.wsdl`,
+    `${host}/erzl/api/mo/ws/${version}/${service}?wsdl`,
   ];
 }
 
 export function endpointFromWsdl(url: string, service: string): string {
   const origin = new URL(url.split("?")[0]).origin;
-  return `${origin}/erzl/api/mo/ws/26.2.2/${service}`;
+  return `${origin}/erzl/api/mo/ws/24.1.2/${service}`;
 }
 
 export async function serviceNamespace(
