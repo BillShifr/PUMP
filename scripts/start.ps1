@@ -1,4 +1,4 @@
-# Запуск уже собранного реестра в PowerShell.
+﻿# Запуск уже собранного реестра в PowerShell.
 # Учётка ПТУЗ спрашивается в этом окне и в файл не пишется.
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
@@ -47,4 +47,4 @@ $env:FERZL_COOKIE_SECURE = "0"
 $env:PGLITE_DATA = Join-Path (Get-Location) ".pglite"
 
 Write-Host "Запуск. Окно не закрывайте. Страница: http://127.0.0.1:3847"
-& npx next start -H 127.0.0.1 -p 3847
+& npx.cmd next start -H 127.0.0.1 -p 3847
