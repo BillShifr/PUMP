@@ -4,7 +4,7 @@ import { unzipSync, zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
 import { errorChain, explainNetwork, showcaseCalls } from "../src/lib/ferzl/client";
 import { describeCriteria, keepShowcaseRow, matchesCriteria, periodBefore, remoteCriteria, showcaseCriteria, snapshotForMonth } from "../src/lib/domain";
-import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
+import { csvTextFromPayload, integerOrNull, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
 import { hashPassword, verifyPassword } from "../src/lib/passwords";
 import { rejectCrossSite } from "../src/lib/guard";
@@ -125,6 +125,12 @@ test("MTOM находит архив, когда @ в ссылке записа�
   ]);
   assert.equal(bytes?.[0], 0x50);
   assert.equal(bytes?.[1], 0x4b);
+});
+
+test("пустой возраст не становится NaN", () => {
+  assert.equal(integerOrNull(""), null);
+  assert.equal(integerOrNull("—"), null);
+  assert.equal(integerOrNull("65"), 65);
 });
 
 test("витрина за март запрашивается первым апреля", () => {

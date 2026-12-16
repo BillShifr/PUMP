@@ -104,14 +104,19 @@ function Pulls() {
     await refresh();
   }
 
-  async function act(id: string, action: "poll" | "stop" | "resume" | "dismiss") {
+  async function act(id: string, action: "poll" | "stop" | "resume" | "dismiss" | "import") {
     setBusyId(id);
     setError("");
-    setNotes((current) => ({ ...current, [id]: "Сначала берём токен, потом спрашиваем ФЕРЗЛ. Это может занять минуту." }));
+    setNotes((current) => ({
+      ...current,
+      [id]: action === "import" ? "Записываем скачанный файл в реестр." : "Сначала берём токен, потом спрашиваем ФЕРЗЛ. Это может занять минуту.",
+    }));
     try {
       const response = await fetch(`/api/pulls/${id}/${action}`, { method: "POST" });
       const body = await response.json().catch(() => ({ error: "Ответ сервера не разобран." }));
-      if (response.ok && (body.hasCsv || body.status === "completed")) {
+      if (action === "import" && response.ok) {
+        setNotes((current) => ({ ...current, [id]: "Запись в реестр запущена. Число строк обновится на этой карточке." }));
+      } else if (response.ok && (body.hasCsv || body.status === "completed")) {
         const rows = Number(body.rowCount ?? 0);
         setNotes((current) => ({
           ...current,
@@ -235,7 +240,16 @@ function Pulls() {
                   Убрать
                 </Button>
               </div>
-              {item.error ? <p className="mt-1 text-destructive">{item.error}</p> : null}
+              {item.error ? (
+                <p className={`mt-1 ${item.hasCsv ? "text-muted-foreground" : "text-destructive"}`}>
+                  {item.hasCsv ? "Файл скачан. Строки реестра можно дописать отдельно, на скачивание это не влияет." : item.error}
+                </p>
+              ) : null}
+              {item.hasCsv && item.rowCount === 0 ? (
+                <Button size="sm" variant="outline" disabled={busyId === item.id} onClick={() => act(item.id, "import")}>
+                  {busyId === item.id ? "Записываем…" : "Записать в реестр"}
+                </Button>
+              ) : null}
             </li>
           ))}
       </ul>

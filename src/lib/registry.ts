@@ -12,7 +12,7 @@ import {
 import { HttpError } from "./guard";
 import { hashPassword, hashToken, newSessionToken, verifyPassword } from "./passwords";
 import { fetchPerson, pd20Status, pollAttachView, runtimeConfig, startAttachView, warmToken } from "./ferzl/client";
-import { decodeCsvBytes, parseShowcaseCsv, type ShowcaseRow } from "./ferzl/csv";
+import { decodeCsvBytes, integerOrNull, parseShowcaseCsv, type ShowcaseRow } from "./ferzl/csv";
 import { fileFlags, showcaseCsvPath, storeShowcasePayload } from "./ferzl/files";
 import { findFixture, mockShowcase } from "./ferzl/fixture";
 import type { PersonCard } from "./ferzl/soap";
@@ -216,7 +216,7 @@ async function saveShowcase(orgId: string, pullId: string, rows: ShowcaseRow[]):
         row.smoName,
         row.smoOkato,
         row.gender,
-        Number(row.age),
+        integerOrNull(row.age),
         row.moCode,
         row.moId,
         row.moName,
@@ -426,11 +426,27 @@ async function publishShowcase(orgId: string, id: string, payload: Uint8Array, c
     [id],
   );
   void importShowcaseFile(orgId, id, criteria).catch(async (error: unknown) => {
-    await query(`UPDATE pulls SET error_message = $2 WHERE id = $1`, [
+    await query(`UPDATE pulls SET ferzl_status = $2 WHERE id = $1`, [
       id,
-      `Файл сохранён и его можно скачать. Запись в реестр остановилась: ${readableFailure(error)}`,
+      `Файл скачан. Запись в реестр ещё не закончена: ${readableFailure(error)}`,
     ]);
   });
+}
+
+export async function reimportPull(user: SessionUser, id: string) {
+  await ensureDb();
+  assertRole(user, ["admin", "operator"]);
+  const pull = await pullById(user, id);
+  if (!pull?.hasCsv) throw new HttpError(409, "CSV ещё нет, записывать нечего.");
+  await query(`UPDATE pulls SET error_message = NULL, ferzl_status = 'запись в реестр' WHERE id = $1`, [id]);
+  const criteria = normalizeCriteria(pull.criteria);
+  void importShowcaseFile(user.organizationId, id, criteria).catch(async (error: unknown) => {
+    await query(`UPDATE pulls SET ferzl_status = $2 WHERE id = $1`, [
+      id,
+      `Файл скачан. Запись в реестр ещё не закончена: ${readableFailure(error)}`,
+    ]);
+  });
+  return pullById(user, id);
 }
 
 async function importShowcaseFile(orgId: string, pullId: string, criteria: Criterion[]) {

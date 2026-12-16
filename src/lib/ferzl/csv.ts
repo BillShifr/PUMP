@@ -157,6 +157,11 @@ function formatRu(iso: string): string {
   return `${day}.${month}.${year}`;
 }
 
+export function integerOrNull(value: string): number | null {
+  if (!/^\d{1,3}$/.test(value.trim())) return null;
+  return Number(value.trim());
+}
+
 export function decodeCsvBytes(bytes: Uint8Array): string {
   const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   if (!utf8.includes("\uFFFD")) return utf8.replace(/^\uFEFF/, "");
