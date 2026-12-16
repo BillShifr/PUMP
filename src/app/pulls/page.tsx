@@ -22,6 +22,10 @@ type Pull = {
   checkedAt: string | null;
   ferzlStatus: string | null;
   hasOpToken?: boolean;
+  hasZip?: boolean;
+  hasCsv?: boolean;
+  zipBytes?: number;
+  csvBytes?: number;
 };
 
 export default function PullsPage() {
@@ -42,6 +46,7 @@ function Pulls() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [busyId, setBusyId] = useState("");
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [probe, setProbe] = useState("");
 
   async function refresh() {
@@ -102,11 +107,33 @@ function Pulls() {
   async function act(id: string, action: "poll" | "stop" | "resume" | "dismiss") {
     setBusyId(id);
     setError("");
-    const response = await fetch(`/api/pulls/${id}/${action}`, { method: "POST" });
-    const body = await response.json();
-    if (!response.ok) setError(body.error ?? "Запрос не выполнился.");
-    setBusyId("");
-    await refresh();
+    setNotes((current) => ({ ...current, [id]: "Запрос ушёл в ФЕРЗЛ. Ждём ответ, это может занять минуту." }));
+    try {
+      const response = await fetch(`/api/pulls/${id}/${action}`, { method: "POST" });
+      const body = await response.json().catch(() => ({ error: "Ответ сервера не разобран." }));
+      if (!response.ok) {
+        setNotes((current) => ({ ...current, [id]: body.error ?? "Запрос не выполнился." }));
+      } else if (body.hasCsv || body.status === "completed") {
+        const rows = Number(body.rowCount ?? 0);
+        setNotes((current) => ({
+          ...current,
+          [id]: rows > 0 ? `Файл готов, в реестре ${rows} строк. Скачайте его кнопкой ниже.` : "Файл готов. Скачайте CSV или архив кнопкой ниже.",
+        }));
+      } else {
+        setNotes((current) => ({
+          ...current,
+          [id]: `ФЕРЗЛ ответил: ${body.ferzlStatus || body.status || "без статуса"}. Файла ещё нет, скачивать нечего.`,
+        }));
+      }
+    } catch (error) {
+      setNotes((current) => ({
+        ...current,
+        [id]: error instanceof Error ? error.message : "Страница не дождалась ответа.",
+      }));
+    } finally {
+      setBusyId("");
+      await refresh();
+    }
   }
 
   async function checkNetwork() {
@@ -189,7 +216,7 @@ function Pulls() {
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {probe ? <p className="text-sm text-muted-foreground">{probe}</p> : null}
       {items.filter(isOpenJob).map((item) => (
-        <JobCard key={item.id} item={item} busy={busyId === item.id} onAct={act} />
+        <JobCard key={item.id} item={item} busy={busyId === item.id} note={notes[item.id] ?? ""} onAct={act} />
       ))}
       <ul className="space-y-2 text-sm">
         {items
@@ -203,6 +230,7 @@ function Pulls() {
                 <span>
                   {item.rowCount} прикреплений · {item.personCount} карточек
                 </span>
+                <Downloads item={item} />
                 <Button size="sm" variant="ghost" disabled={busyId === item.id} onClick={() => act(item.id, "dismiss")}>
                   Убрать
                 </Button>
@@ -215,13 +243,38 @@ function Pulls() {
   );
 }
 
+function Downloads({ item }: { item: Pull }) {
+  if (!item.hasCsv && !item.hasZip) return null;
+  return (
+    <>
+      {item.hasCsv ? (
+        <a className="inline-flex h-7 items-center rounded-lg border px-2.5 text-sm" href={`/api/pulls/${item.id}/file?kind=csv`}>
+          Скачать CSV{item.csvBytes ? ` (${megabytes(item.csvBytes)})` : ""}
+        </a>
+      ) : null}
+      {item.hasZip ? (
+        <a className="inline-flex h-7 items-center rounded-lg border px-2.5 text-sm" href={`/api/pulls/${item.id}/file?kind=zip`}>
+          Скачать архив{item.zipBytes ? ` (${megabytes(item.zipBytes)})` : ""}
+        </a>
+      ) : null}
+    </>
+  );
+}
+
+function megabytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
 function JobCard({
   item,
   busy,
+  note,
   onAct,
 }: {
   item: Pull;
   busy: boolean;
+  note: string;
   onAct: (id: string, action: "poll" | "stop" | "resume" | "dismiss") => void;
 }) {
   const running = item.status === "processing" || Boolean(item.hasOpToken && item.status === "error");
@@ -245,6 +298,7 @@ function JobCard({
         <Button size="sm" disabled={busy} onClick={() => onAct(item.id, running ? "poll" : "resume")}>
           {busy ? "Спрашиваем…" : running ? "Спросить сейчас" : "Проверить снова"}
         </Button>
+        <Downloads item={item} />
         {item.status === "processing" ? (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct(item.id, "stop")}>
             Прекратить опрос
@@ -255,7 +309,11 @@ function JobCard({
           </Button>
         )}
       </div>
-      {item.error ? <p className="text-sm text-muted-foreground">{item.error}</p> : null}
+      {note ? <p className="text-sm">{note}</p> : null}
+      {item.error ? <p className="text-sm text-destructive">{item.error}</p> : null}
+      {!item.hasCsv && !item.hasZip && item.status === "processing" ? (
+        <p className="text-sm text-muted-foreground">Кнопки скачивания нет, пока ФЕРЗЛ не отдаст файл.</p>
+      ) : null}
     </section>
   );
 }

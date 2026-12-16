@@ -12,7 +12,8 @@ import {
 import { HttpError } from "./guard";
 import { hashPassword, hashToken, newSessionToken, verifyPassword } from "./passwords";
 import { fetchPerson, pd20Status, pollAttachView, runtimeConfig, startAttachView, warmToken } from "./ferzl/client";
-import { parseShowcaseCsv, type ShowcaseRow } from "./ferzl/csv";
+import { decodeCsvBytes, parseShowcaseCsv, type ShowcaseRow } from "./ferzl/csv";
+import { fileFlags, showcaseCsvPath, storeShowcasePayload } from "./ferzl/files";
 import { findFixture, mockShowcase } from "./ferzl/fixture";
 import type { PersonCard } from "./ferzl/soap";
 
@@ -407,6 +408,77 @@ async function fillPersons(orgId: string, enps: string[], mode: "mock" | "live",
   return filled;
 }
 
+function readableFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Ошибка опроса витрины";
+  if (/0x1fffffe8|longer than/i.test(message)) {
+    return "Ответ ФЕРЗЛ слишком большой, чтобы собрать его одной строкой. Если архив уже сохранён, скачайте его кнопкой на карточке.";
+  }
+  return message;
+}
+
+async function publishShowcase(orgId: string, id: string, payload: Uint8Array, criteria: Criterion[]) {
+  await storeShowcasePayload(id, payload);
+  await query(
+    `UPDATE pulls
+     SET status = 'completed', ferzl_status = 'COMPLETED', row_count = 0, person_count = 0,
+         finished_at = now(), error_message = NULL, checked_at = now()
+     WHERE id = $1`,
+    [id],
+  );
+  void importShowcaseFile(orgId, id, criteria).catch(async (error: unknown) => {
+    await query(`UPDATE pulls SET error_message = $2 WHERE id = $1`, [
+      id,
+      `Файл сохранён и его можно скачать. Запись в реестр остановилась: ${readableFailure(error)}`,
+    ]);
+  });
+}
+
+async function importShowcaseFile(orgId: string, pullId: string, criteria: Criterion[]) {
+  const { open } = await import("node:fs/promises");
+  const fh = await open(showcaseCsvPath(pullId));
+  const buf = Buffer.alloc(256 * 1024);
+  let leftover = Buffer.alloc(0);
+  let batch: ShowcaseRow[] = [];
+  let total = 0;
+  const flush = async () => {
+    if (batch.length === 0) return;
+    total += batch.length;
+    const rows = batch;
+    batch = [];
+    await saveShowcase(orgId, pullId, rows);
+    await query(`UPDATE pulls SET row_count = $2 WHERE id = $1`, [pullId, total]);
+  };
+  const take = async (line: Buffer) => {
+    if (line.length === 0) return;
+    try {
+      const parsed = parseShowcaseCsv(decodeCsvBytes(line)).filter((row) => keepShowcaseRow(row, criteria));
+      batch.push(...parsed);
+    } catch {
+      return;
+    }
+    if (batch.length >= 200) await flush();
+  };
+  try {
+    while (true) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      const chunk = Buffer.concat([leftover, buf.subarray(0, bytesRead)]);
+      let start = 0;
+      for (let index = 0; index < chunk.length; index += 1) {
+        if (chunk[index] !== 0x0a) continue;
+        const end = index > start && chunk[index - 1] === 0x0d ? index - 1 : index;
+        await take(chunk.subarray(start, end));
+        start = index + 1;
+      }
+      leftover = Buffer.from(chunk.subarray(start));
+    }
+    if (leftover.length > 0) await take(leftover);
+    await flush();
+  } finally {
+    await fh.close();
+  }
+}
+
 async function runPull(
   user: SessionUser,
   dt: string,
@@ -450,7 +522,7 @@ async function runPull(
       opToken = await startAttachView(externalRequestId, dt, remote);
       await query("UPDATE pulls SET op_token = $2 WHERE id = $1", [id, opToken]);
       const polled = await pollAttachView(externalRequestId, opToken);
-      if (polled.status !== "COMPLETED" || !polled.csv) {
+      if (polled.status !== "COMPLETED" || !polled.payload?.length) {
         await query(
           `UPDATE pulls
            SET status = 'processing', ferzl_status = $2, checked_at = now(), error_message = NULL
@@ -459,7 +531,8 @@ async function runPull(
         );
         return (await pullById(user, id))!;
       }
-      rows = parseShowcaseCsv(polled.csv).filter((row) => keepShowcaseRow(row, criteria));
+      await publishShowcase(user.organizationId, id, polled.payload, criteria);
+      return (await pullById(user, id))!;
     }
     await saveShowcase(user.organizationId, id, rows);
     const persons = await fillPersons(
@@ -475,7 +548,7 @@ async function runPull(
       [id, rows.length, persons],
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Ошибка обмена с ФЕРЗЛ";
+    const message = readableFailure(error);
     const previous = /предыдущ/i.test(message)
       ? await one<{ id: string }>(
           `SELECT id FROM pulls
@@ -553,7 +626,7 @@ export async function continuePull(
   }
   try {
     const polled = await pollAttachView(pull.external_request_id, pull.op_token);
-    if (polled.status !== "COMPLETED" || !polled.csv) {
+    if (polled.status !== "COMPLETED" || !polled.payload?.length) {
       await query(
         `UPDATE pulls
          SET error_message = $2, status = $3, ferzl_status = $4, checked_at = now()
@@ -567,23 +640,10 @@ export async function continuePull(
       );
       return (await pullById(user, id))!;
     }
-    const saved = normalizeCriteria(pull.criteria);
-    const rows = parseShowcaseCsv(polled.csv).filter((row) => keepShowcaseRow(row, saved));
-    await saveShowcase(user.organizationId, id, rows);
-    const persons = await fillPersons(
-      user.organizationId,
-      rows.map((row) => row.enp),
-      "live",
-      String(pull.dt).slice(0, 10),
-    );
-    await query(
-      `UPDATE pulls
-       SET status = 'completed', row_count = $2, person_count = $3, finished_at = now(), error_message = NULL
-       WHERE id = $1`,
-      [id, rows.length, persons],
-    );
+    await publishShowcase(user.organizationId, id, polled.payload, normalizeCriteria(pull.criteria));
+    return (await pullById(user, id))!;
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Ошибка опроса витрины";
+    const message = readableFailure(error);
     await query(
       `UPDATE pulls
        SET status = 'processing', error_message = $2, ferzl_status = $3, checked_at = now(), finished_at = NULL
@@ -668,7 +728,11 @@ export async function listPulls(user: SessionUser) {
      ORDER BY created_at DESC LIMIT 30`,
     [user.organizationId],
   );
-  return rows.map(mapPull);
+  return Promise.all(rows.map((row) => withFiles(mapPull(row))));
+}
+
+async function withFiles<T extends { id: unknown }>(pull: T) {
+  return { ...pull, ...(await fileFlags(String(pull.id))) };
 }
 
 export async function pullById(user: SessionUser, id: string) {
@@ -676,7 +740,7 @@ export async function pullById(user: SessionUser, id: string) {
     "SELECT * FROM pulls WHERE id = $1 AND organization_id = $2",
     [id, user.organizationId],
   );
-  return row ? mapPull(row) : null;
+  return row ? withFiles(mapPull(row)) : null;
 }
 
 export async function listInsured(user: SessionUser, q: string, limit: number, offset: number) {

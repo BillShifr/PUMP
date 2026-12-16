@@ -208,12 +208,23 @@ export function targetNamespace(wsdl: string): string {
 
 export type MimePart = { headers: string; body: Uint8Array };
 
-function headerEnd(text: string): { at: number; length: number } | null {
-  const crlf = text.indexOf("\r\n\r\n");
-  const lf = text.indexOf("\n\n");
-  if (crlf < 0 && lf < 0) return null;
-  if (crlf >= 0 && (lf < 0 || crlf <= lf)) return { at: crlf, length: 4 };
-  return { at: lf, length: 2 };
+function headerEndOffset(chunk: Uint8Array): { at: number; length: number } | null {
+  const limit = Math.min(chunk.length, 8192);
+  let lineFeed = -1;
+  for (let index = 0; index < limit - 1; index += 1) {
+    if (
+      chunk[index] === 0x0d &&
+      chunk[index + 1] === 0x0a &&
+      index + 3 < limit &&
+      chunk[index + 2] === 0x0d &&
+      chunk[index + 3] === 0x0a
+    ) {
+      return { at: index, length: 4 };
+    }
+    if (lineFeed < 0 && chunk[index] === 0x0a && chunk[index + 1] === 0x0a) lineFeed = index;
+  }
+  if (lineFeed >= 0) return { at: lineFeed, length: 2 };
+  return null;
 }
 
 function boundaryOf(contentType: string, bytes: Uint8Array): string | null {
@@ -270,7 +281,7 @@ export function parseMultipart(bytes: Uint8Array, contentType: string): MimePart
     if (end >= 2 && bytes[end - 2] === 0x0d && bytes[end - 1] === 0x0a) end -= 2;
     else if (end >= 1 && bytes[end - 1] === 0x0a) end -= 1;
     const chunk = bytes.slice(start, end);
-    const split = headerEnd(new TextDecoder("latin1").decode(chunk));
+    const split = headerEndOffset(chunk);
     if (split) {
       const headers = new TextDecoder("latin1").decode(chunk.slice(0, split.at));
       if (/content-|mime-version/i.test(headers)) {
@@ -292,6 +303,9 @@ export function soapPart(parts: MimePart[]): MimePart | null {
 
 function decodePart(part: MimePart): Uint8Array {
   if (!/content-transfer-encoding:\s*base64/i.test(part.headers)) return part.body;
+  if (part.body.length > 32_000_000) {
+    throw new Error("Вложение в base64 больше 32 МБ. Такой ответ нельзя собрать одной строкой.");
+  }
   const text = new TextDecoder("latin1").decode(part.body).replace(/\s/g, "");
   return Uint8Array.from(Buffer.from(text, "base64"));
 }

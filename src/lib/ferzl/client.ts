@@ -17,8 +17,8 @@ import {
   localText,
   parseMultipart,
   soapPart,
+  contentBytes,
   parsePersonCard,
-  showcaseFromSoap,
   soapFault,
   type PersonCard,
 } from "./soap";
@@ -432,15 +432,15 @@ export async function pollAttachView(
   externalRequestId: string,
   opToken: string,
   config = runtimeConfig(),
-): Promise<{ status: string; csv: string | null; error: string }> {
+): Promise<{ status: string; payload: Uint8Array | null; error: string }> {
   const response = await postShowcase(config, "poll", (call) =>
     buildAttachPoll(call.version, externalRequestId, opToken),
   );
   const status = localText(response.xml, "processingStatus") || "PROCESSING";
   const error = localText(response.xml, "message");
-  if (status === "ERROR") return { status, csv: null, error: error || "Витрина завершилась с ошибкой." };
-  if (status !== "COMPLETED") return { status, csv: null, error: "" };
-  return { status, csv: showcaseFromSoap(response.xml, response.parts), error: "" };
+  if (status === "ERROR") return { status, payload: null, error: error || "Витрина завершилась с ошибкой." };
+  if (status !== "COMPLETED") return { status, payload: null, error: "" };
+  return { status, payload: contentBytes(response.xml, response.parts), error: "" };
 }
 
 export async function fetchPerson(

@@ -17,6 +17,7 @@
 /.next/
 /out/
 .pglite/
+/data/
 
 # production
 /build
