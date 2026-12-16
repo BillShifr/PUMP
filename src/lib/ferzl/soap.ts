@@ -228,13 +228,28 @@ export function parseMultipart(bytes: Uint8Array, contentType: string): MimePart
   return parts;
 }
 
+function cidToken(value: string): string {
+  let text = value.trim().replace(/^cid:/i, "").replace(/^<|>$/g, "");
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    text = value;
+  }
+  return text.split("@")[0].toLowerCase();
+}
+
 export function contentBytes(xml: string, parts: MimePart[]): Uint8Array | null {
   const include = /href="cid:([^"]+)"/i.exec(xml);
   if (include) {
-    const cid = include[1];
-    const part = parts.find((item) => item.headers.toLowerCase().includes(cid.toLowerCase()));
-    if (!part) throw new Error(`В ответе MTOM нет части ${cid}.`);
-    return part.body;
+    const wanted = cidToken(include[1]);
+    const part = parts.find((item) => {
+      const header = /content-id:\s*<?([^>\r\n]+)>?/i.exec(item.headers);
+      return header ? cidToken(header[1]) === wanted : item.headers.toLowerCase().includes(wanted);
+    });
+    if (part) return part.body;
+    const zip = parts.find((item) => item.body[0] === 0x50 && item.body[1] === 0x4b);
+    if (zip) return zip.body;
+    throw new Error(`В ответе MTOM нет части ${include[1]}. Частей в ответе: ${parts.length}.`);
   }
   const content = localText(xml, "content");
   if (!content) return null;

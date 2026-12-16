@@ -10,6 +10,7 @@ import { hashPassword, verifyPassword } from "../src/lib/passwords";
 import { rejectCrossSite } from "../src/lib/guard";
 import {
   buildAttachStart,
+  contentBytes,
   buildTfomsPersonData,
   localText,
   parsePersonCard,
@@ -66,6 +67,18 @@ test("витрина ТФОМС идёт туда же, куда карточк�
     calls.at(-1)?.endpoint,
     "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/mpiAsyncOperationsServiceWs",
   );
+});
+
+test("MTOM находит архив, когда @ в ссылке записан как %40", () => {
+  const xml = `<xop:Include href="cid:87a15fd2-88dd-4d3d-a5c2-2627d3cd32fe%40ffoms.ru"/>`;
+  const bytes = contentBytes(xml, [
+    {
+      headers: "Content-ID: <87a15fd2-88dd-4d3d-a5c2-2627d3cd32fe@ffoms.ru>\r\nContent-Type: application/zip",
+      body: Uint8Array.from([0x50, 0x4b, 3, 4]),
+    },
+  ]);
+  assert.equal(bytes?.[0], 0x50);
+  assert.equal(bytes?.[1], 0x4b);
 });
 
 test("витрина за март запрашивается первым апреля", () => {
