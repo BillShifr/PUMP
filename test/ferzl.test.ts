@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
-import { endpointFromWsdl } from "../src/lib/ferzl/client";
+import { showcaseCalls } from "../src/lib/ferzl/client";
 import { matchesCriteria, periodBefore } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
@@ -39,13 +39,16 @@ test("адрес витрины остаётся ferzl.ffoms.gov.ru, карто�
   }
 });
 
-test("описание витрины из каталога wsdl вызывает метод МО", () => {
+test("витрина сначала идёт на актуальную версию МО 26.2.2 тем же видом адреса, что рабочий клиент", () => {
+  const calls = showcaseCalls("https://ferzl.ffoms.gov.ru");
   assert.equal(
-    endpointFromWsdl(
-      "https://ferzl.ffoms.gov.ru/erzl/api/ws/26.2.3/wsdl/mpiAsyncOperationsServiceWs.wsdl",
-      "mpiAsyncOperationsServiceWs",
-    ),
-    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/24.1.2/mpiAsyncOperationsServiceWs",
+    calls[0].endpoint,
+    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/wsdl/mpiAsyncOperationsServiceWs",
+  );
+  assert.equal(calls[0].namespace, "http://ffoms.ru/types/26.2.2/mpiAsyncOperationsSchema");
+  assert.equal(
+    calls[2].endpoint,
+    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/24.1.2/wsdl/mpiAsyncOperationsServiceWs",
   );
 });
 

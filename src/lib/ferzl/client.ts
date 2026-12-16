@@ -19,7 +19,6 @@ import {
   parsePersonCard,
   showcaseFromSoap,
   soapFault,
-  targetNamespace,
   type PersonCard,
 } from "./soap";
 
@@ -267,53 +266,66 @@ async function postSoap(
   return { xml: xmlText, parts };
 }
 
-function wsdlCandidates(config: AppConfig, service: string): string[] {
-  const host = moHost(config.contour);
-  const version = "24.1.2";
-  return [
-    `${host}/erzl/api/mo/ws/${version}/wsdl/${service}.wsdl`,
-    `${host}/erzl/api/mo/ws/${version}/${service}?wsdl`,
-  ];
-}
+const SHOWCASE_SERVICE = "mpiAsyncOperationsServiceWs";
 
-export function endpointFromWsdl(url: string, service: string): string {
-  const origin = new URL(url.split("?")[0]).origin;
-  return `${origin}/erzl/api/mo/ws/24.1.2/${service}`;
-}
-
-export async function serviceNamespace(
-  config: AppConfig,
-  service: string,
-): Promise<{ namespace: string; endpoint: string }> {
-  const fallback = moEndpoint(config, service);
-  if (config.soapNs) return { namespace: config.soapNs, endpoint: fallback };
-  if (namespaceCache && endpointCache) {
-    return { namespace: namespaceCache, endpoint: endpointCache };
+export function showcaseCalls(origin: string): Array<{ endpoint: string; namespace: string }> {
+  const versions = ["26.2.2", "24.1.2"];
+  const calls = [];
+  for (const version of versions) {
+    const namespace = `http://ffoms.ru/types/${version}/mpiAsyncOperationsSchema`;
+    calls.push({
+      endpoint: `${origin}/erzl/api/mo/ws/${version}/wsdl/${SHOWCASE_SERVICE}`,
+      namespace,
+    });
+    calls.push({
+      endpoint: `${origin}/erzl/api/mo/ws/${version}/${SHOWCASE_SERVICE}`,
+      namespace,
+    });
   }
-  const token = await accessToken(config);
-  let lastStatus = "нет ответа";
-  for (const url of wsdlCandidates(config, service)) {
-    const response = await ferzlFetch(url, {
+  return calls;
+}
+
+async function postShowcase(
+  config: AppConfig,
+  build: (namespace: string) => string,
+): Promise<{ xml: string; parts: ReturnType<typeof parseMultipart> }> {
+  if (namespaceCache && endpointCache) {
+    return postSoap(config, SHOWCASE_SERVICE, build(namespaceCache), endpointCache);
+  }
+  const origin = moHost(config.contour);
+  const failures: string[] = [];
+  for (const call of showcaseCalls(origin)) {
+    const token = await accessToken(config);
+    const response = await ferzlFetch(call.endpoint, {
+      method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
-        Accept: "text/xml, application/xml, */*",
+        "Content-Type": "text/xml; charset=utf-8",
       },
+      body: build(call.namespace),
       redirect: "manual",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(60_000),
     });
-    lastStatus = `HTTP ${response.status} ${url}`;
-    if (response.status >= 300 && response.status < 400) continue;
-    if (!response.ok) continue;
-    const text = await response.text();
-    if (!text.includes("targetNamespace")) continue;
-    namespaceCache = targetNamespace(text);
-    endpointCache = endpointFromWsdl(url, service);
-    return { namespace: namespaceCache, endpoint: endpointCache };
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    const type = response.headers.get("content-type") ?? "";
+    const parts = type.includes("multipart/") ? parseMultipart(buffer, type) : [];
+    const xmlText = parts.length
+      ? new TextDecoder().decode(parts[0].body)
+      : new TextDecoder().decode(buffer);
+    if (response.status === 404) {
+      failures.push(`404 ${call.endpoint}`);
+      continue;
+    }
+    namespaceCache = call.namespace;
+    endpointCache = call.endpoint;
+    if (!response.ok) {
+      throw new HttpError(502, soapFault(xmlText) || `ФЕРЗЛ ответил HTTP ${response.status} на ${call.endpoint}`);
+    }
+    const fault = soapFault(xmlText);
+    if (/fault/i.test(xmlText) && fault) throw new HttpError(502, fault);
+    return { xml: xmlText, parts };
   }
-  throw new HttpError(
-    502,
-    `Описание сервиса витрины не прочитано (${lastStatus}). Шлюз без WSDL отдает страницу входа. Задайте FERZL_SOAP_NS, если описание открывается отдельно.`,
-  );
+  throw new HttpError(502, `Витрина не найдена: ${failures.join("; ")}`);
 }
 
 export async function startAttachView(
@@ -322,9 +334,9 @@ export async function startAttachView(
   criteria: Criterion[],
   config = runtimeConfig(),
 ): Promise<string> {
-  const location = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
-  const xml = buildAttachStart(location.namespace, externalRequestId, dt, criteria);
-  const response = await postSoap(config, "mpiAsyncOperationsServiceWs", xml, location.endpoint);
+  const response = await postShowcase(config, (namespace) =>
+    buildAttachStart(namespace, externalRequestId, dt, criteria),
+  );
   const token = localText(response.xml, "opToken");
   if (!token) {
     const error = localText(response.xml, "message");
@@ -338,9 +350,9 @@ export async function pollAttachView(
   opToken: string,
   config = runtimeConfig(),
 ): Promise<{ status: string; csv: string | null; error: string }> {
-  const location = await serviceNamespace(config, "mpiAsyncOperationsServiceWs");
-  const xml = buildAttachPoll(location.namespace, externalRequestId, opToken);
-  const response = await postSoap(config, "mpiAsyncOperationsServiceWs", xml, location.endpoint);
+  const response = await postShowcase(config, (namespace) =>
+    buildAttachPoll(namespace, externalRequestId, opToken),
+  );
   const status = localText(response.xml, "processingStatus") || "PROCESSING";
   const error = localText(response.xml, "message");
   if (status === "ERROR") return { status, csv: null, error: error || "Витрина завершилась с ошибкой." };
