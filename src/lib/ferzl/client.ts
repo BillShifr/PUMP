@@ -1,3 +1,4 @@
+import { lookup } from "node:dns/promises";
 import { Agent } from "undici";
 import {
   appConfig,
@@ -23,7 +24,45 @@ import {
 
 const PERSON_SOAP_ACTION = "http://ffoms.ru/services/tfoms/getLegalRepresentation";
 const PD20_SOAP = "https://client-iam.prod.pd20.foms.gtp";
-const insecureDispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+let ferzlDispatcher: Agent | null = null;
+let ferzlDispatcherInsecure: boolean | null = null;
+
+function dispatcher(): Agent {
+  const insecure = process.env.FERZL_TLS_INSECURE === "1";
+  if (!ferzlDispatcher || ferzlDispatcherInsecure !== insecure) {
+    ferzlDispatcher = new Agent({
+      connect: { rejectUnauthorized: !insecure, family: 4 },
+      connectTimeout: 20_000,
+      headersTimeout: 60_000,
+      bodyTimeout: 180_000,
+    });
+    ferzlDispatcherInsecure = insecure;
+  }
+  return ferzlDispatcher;
+}
+
+export function errorChain(error: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current = error;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    if (current.message && current.message !== "fetch failed") parts.push(current.message);
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return parts.join(" ") || "сеть не ответила";
+}
+
+export async function explainNetwork(error: unknown): Promise<string> {
+  const text = errorChain(error);
+  if (!/auth\.ffoms\.gov\.ru|timeout|ECONN|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(text)) return text;
+  try {
+    const found = await lookup("auth.ffoms.gov.ru", { family: 4 });
+    return `${text} С этой машины имя auth.ffoms.gov.ru смотрит на ${found.address}. ViPNet Client должен быть запущен: в другом окне PowerShell выполните Test-NetConnection ${found.address} -Port 443.`;
+  } catch {
+    return `${text} Имя auth.ffoms.gov.ru с этой машины не разрешается. ViPNet Client должен быть запущен.`;
+  }
+}
 
 type TokenState = { access: string; refresh: string; exp: number };
 
@@ -60,25 +99,30 @@ export function runtimeConfig(): AppConfig {
 }
 
 let startupTokenError = "";
+let warmAttemptAt = 0;
 
 export async function warmToken(): Promise<void> {
   const config = runtimeConfig();
   if (!liveCredentialsReady(config)) return;
   if (tokenState && tokenState.exp > Date.now() + 60_000) return;
+  if (startupTokenError && Date.now() - warmAttemptAt < 20_000) return;
+  warmAttemptAt = Date.now();
   try {
     await accessToken(config);
     startupTokenError = "";
   } catch (error) {
-    startupTokenError = error instanceof Error ? error.message : "токен не получен";
+    startupTokenError = error instanceof HttpError ? error.message : await explainNetwork(error);
   }
 }
 
 export function pd20Status() {
   const config = runtimeConfig();
   const login = sessionCreds?.username || config.ptuzLogin;
+  const configured = liveCredentialsReady(config);
   const connected = Boolean(login && tokenState && tokenState.exp > Date.now());
   return {
     connected,
+    configured,
     login,
     expiresAt: connected && tokenState ? new Date(tokenState.exp).toISOString() : null,
     tokenUrl: iamTokenUrl("prod"),
@@ -97,7 +141,7 @@ function personEndpoint(config: AppConfig): string {
 
 function ferzlFetch(url: string, init: RequestInit): Promise<Response> {
   const options = init as RequestInit & { dispatcher?: Agent };
-  if (process.env.FERZL_TLS_INSECURE === "1") options.dispatcher = insecureDispatcher;
+  options.dispatcher = dispatcher();
   return fetch(url, options);
 }
 
@@ -199,16 +243,27 @@ export async function connectProd(input: {
   } catch (error) {
     noteGrantFailure(error);
     if (error instanceof HttpError) throw error;
-    const cause = error instanceof Error && "cause" in error && error.cause instanceof Error ? error.cause.message : "";
-    const detail = `${error instanceof Error ? error.message : "сеть"} ${cause}`;
-    if (/ENOTFOUND|EAI_AGAIN|getaddrinfo|Name or service not known/i.test(detail)) {
-      throw new HttpError(
-        502,
-        "Имя auth.ffoms.gov.ru с этой машины не находится. Промышленный PD20 открывается из сети ViPNet. Пароль в ФОМС не отправлялся.",
-      );
-    }
-    throw new HttpError(502, `PD20 не ответил: ${detail.trim()}`);
+    throw new HttpError(502, `PD20 не ответил: ${await explainNetwork(error)}`);
   }
+}
+
+export async function retryStartup(): Promise<{ expiresIn: number; login: string; tokenUrl: string; soapHost: string }> {
+  const config = runtimeConfig();
+  if (!liveCredentialsReady(config)) {
+    throw new HttpError(409, "Учётка со старта не задана. Остановите окно и снова запустите start.ps1.");
+  }
+  tokenState = null;
+  startupTokenError = "";
+  warmAttemptAt = 0;
+  await accessToken(config);
+  startupTokenError = "";
+  const expiresAt = pd20Status().expiresAt;
+  return {
+    expiresIn: expiresAt ? Math.max(0, Math.round((Date.parse(expiresAt) - Date.now()) / 1000)) : 0,
+    login: config.ptuzLogin,
+    tokenUrl: iamTokenUrl("prod"),
+    soapHost: PD20_SOAP,
+  };
 }
 
 export function forgetProd(): void {
@@ -245,7 +300,8 @@ export async function accessToken(config = runtimeConfig()): Promise<string> {
     return tokenState.access;
   } catch (error) {
     noteGrantFailure(error);
-    throw error;
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(502, `PD20 не ответил: ${await explainNetwork(error)}`);
   }
 }
 

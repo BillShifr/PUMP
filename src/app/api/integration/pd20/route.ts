@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { handle } from "@/lib/api";
-import { connectProd, forgetProd, pd20Status } from "@/lib/ferzl/client";
+import { connectProd, forgetProd, pd20Status, retryStartup } from "@/lib/ferzl/client";
 import { HttpError } from "@/lib/guard";
 import { assertRole } from "@/lib/registry";
 
@@ -15,6 +15,7 @@ export async function POST(request: NextRequest) {
   return handle(request, async (user) => {
     assertRole(user, ["admin", "operator"]);
     const body = (await request.json().catch(() => null)) as {
+      retry?: unknown;
       clientId?: unknown;
       clientSecret?: unknown;
       username?: unknown;
@@ -23,6 +24,7 @@ export async function POST(request: NextRequest) {
     if (!body) {
       throw new HttpError(400, "Нужен JSON с полями client_id, client_secret, логин и пароль.");
     }
+    if (body.retry === true) return retryStartup();
     return connectProd({
       clientId: String(body.clientId ?? ""),
       clientSecret: String(body.clientSecret ?? ""),

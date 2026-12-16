@@ -22,6 +22,7 @@ type Row = {
 
 type Pd20 = {
   connected: boolean;
+  configured?: boolean;
   login: string;
   expiresAt: string | null;
   tokenUrl: string;
@@ -121,7 +122,11 @@ function Showcase() {
     const response = await fetch("/api/integration/pd20", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientId, clientSecret, username, password }),
+      body: JSON.stringify(
+        overview?.integration.pd20?.configured
+          ? { retry: true }
+          : { clientId, clientSecret, username, password },
+      ),
     });
     const body = await response.json();
     setPassword("");
@@ -185,8 +190,8 @@ function Showcase() {
       <div>
         <h1 className="text-2xl font-medium">{overview?.organization.name ?? "Витрина прикрепления"}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Токен запрашивается у промышленного PD20, не у тестового PD15. Карточка после входа идёт на {pd20?.soapHost ?? "client-iam.prod.pd20.foms.gtp"}, витрина — на https://ferzl.ffoms.gov.ru.
-          Сейчас {pd20?.connected ? `токен PD20 уже есть для ${pd20.login}` : "токена нет"}.
+          Токен запрашивается у промышленного PD20, не у тестового PD15. Карточка и витрина идут на {pd20?.soapHost ?? "client-iam.prod.pd20.foms.gtp"}.
+          Сейчас {pd20?.connected ? `токен PD20 уже есть для ${pd20.login}` : pd20?.configured ? `учётка со старта принята (${pd20.login}), токен ещё не получен` : "учётка со старта не задана"}.
           В массиве {overview?.attached ?? total} прикреплений и {overview?.insured ?? "…"} карточек.
         </p>
       </div>
@@ -194,13 +199,17 @@ function Showcase() {
         <div className="sm:col-span-2">
           <h2 className="text-base font-medium">Токен PD20</h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Учётка вводится при запуске программы. Пока токен жив, форма скрыта. Когда срок кончится, поля появятся снова.
+            Логин и пароль из окна запуска остаются в памяти процесса. Повторно их вводить не нужно: если порт 443 не открылся, нажмите повтор.
           </p>
         </div>
         {pd20?.connected ? (
           <p className="text-sm sm:col-span-2">
             Токен для {pd20.login} действует
             {pd20.expiresAt ? ` до ${new Date(pd20.expiresAt).toLocaleString("ru-RU")}` : ""}.
+          </p>
+        ) : pd20?.configured ? (
+          <p className="text-sm sm:col-span-2">
+            Учётка со старта принята: {pd20.login}. Секрет повторно не спрашивается.
           </p>
         ) : (
           <>
@@ -225,7 +234,7 @@ function Showcase() {
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           {pd20?.connected ? null : (
             <Button type="submit" disabled={tokenPending}>
-              {tokenPending ? "Запрашиваем токен…" : "Получить токен PD20"}
+              {tokenPending ? "Запрашиваем токен…" : pd20?.configured ? "Повторить получение токена" : "Получить токен PD20"}
             </Button>
           )}
           {pd20?.connected ? (

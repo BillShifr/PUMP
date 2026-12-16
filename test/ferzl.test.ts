@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
-import { showcaseCalls } from "../src/lib/ferzl/client";
+import { errorChain, showcaseCalls } from "../src/lib/ferzl/client";
 import { matchesCriteria, periodBefore } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
@@ -37,6 +37,13 @@ test("адрес витрины остаётся ferzl.ffoms.gov.ru, карто�
   } finally {
     delete process.env.FERZL_SOAP_HOST;
   }
+});
+
+test("сетевая ошибка показывает таймаут порта 443, а не голое fetch failed", () => {
+  const error = new Error("fetch failed");
+  error.cause = new Error("Connect Timeout Error (attempted address: auth.ffoms.gov.ru:443, timeout: 10000ms)");
+  assert.match(errorChain(error), /auth\.ffoms\.gov\.ru:443/);
+  assert.equal(errorChain(error).includes("fetch failed"), false);
 });
 
 test("витрина ТФОМС идёт туда же, куда карточка 24.1.2", () => {

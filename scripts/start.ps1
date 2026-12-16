@@ -46,5 +46,6 @@ $env:FERZL_TLS_INSECURE = "1"
 $env:FERZL_COOKIE_SECURE = "0"
 $env:PGLITE_DATA = Join-Path (Get-Location) ".pglite"
 
+Write-Host "Учётка принята: $($env:FERZL_PTUZ_LOGIN). В файл не записана, в страницу пароль не подставляется."
 Write-Host "Запуск. Окно не закрывайте. Страница: http://127.0.0.1:3847"
 & npx.cmd next start -H 127.0.0.1 -p 3847
