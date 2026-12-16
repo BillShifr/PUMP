@@ -5,7 +5,7 @@ import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { describeCriteria, SHOWCASE_SLICES, showcaseCriteria, type ShowcaseSlice } from "@/lib/domain";
+import { describeCriteria, periodBefore, SHOWCASE_SLICES, showcaseCriteria, snapshotForMonth, type ShowcaseSlice } from "@/lib/domain";
 
 type CriterionRow = { field: string; op: string; value: string };
 
@@ -33,7 +33,7 @@ export default function PullsPage() {
 }
 
 function Pulls() {
-  const [dt, setDt] = useState("2026-12-01");
+  const [month, setMonth] = useState("2026-10");
   const [territory, setTerritory] = useState("71100");
   const [slice, setSlice] = useState<ShowcaseSlice>("own-mo");
   const [moCode, setMoCode] = useState("");
@@ -75,8 +75,15 @@ function Pulls() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setPending(true);
     setError("");
+    let dt: string;
+    try {
+      dt = snapshotForMonth(month);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Месяц указан неверно.");
+      return;
+    }
+    setPending(true);
     const criteria = showcaseCriteria(slice, territory, moCode, smoCode);
     const response = await fetch("/api/pulls", {
       method: "POST",
@@ -124,15 +131,16 @@ function Pulls() {
       <div>
         <h1 className="text-2xl font-medium">Выгрузка витрины</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          ФЕРЗЛ принимает только ОКАТО территории ТФОМС. Для ХМАО это 71100. Код МО 810126 и код СМО 81008
-          в запрос не ставятся: они отбираются из готового файла. Дата 2026-09-01 — это витрина на 1 сентября,
-          сведения за август. Статус PROCESSING значит, что файл ещё собирается.
+          В ФЕРЗЛ уходит только ОКАТО территории, для ХМАО это 71100. Месяц в форме — тот, за который нужны
+          сведения: октябрь 2026 отправляется как 2026-11-01, а в файле период будет 10.2026. Код МО — шесть
+          цифр из F032. Код СМО сравнивается с колонкой «ИД СМО» из справочника F002.
         </p>
       </div>
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
         <div className="space-y-1.5">
-          <Label htmlFor="dt">Дата витрины dt</Label>
-          <Input id="dt" value={dt} onChange={(event) => setDt(event.target.value)} />
+          <Label htmlFor="month">Сведения за месяц</Label>
+          <Input id="month" value={month} onChange={(event) => setMonth(event.target.value)} placeholder="2026-10" />
+          <p className="text-xs text-muted-foreground">{monthHint(month)}</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="territory">ОКАТО территории</Label>
@@ -156,10 +164,12 @@ function Pulls() {
         <div className="space-y-1.5">
           <Label htmlFor="mo">Оставить код МО</Label>
           <Input id="mo" value={moCode} onChange={(event) => setMoCode(event.target.value)} placeholder="810126" />
+          <p className="text-xs text-muted-foreground">Шесть цифр, справочник F032. В запрос ФЕРЗЛ не входит.</p>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="smo">Оставить код СМО</Label>
-          <Input id="smo" value={smoCode} onChange={(event) => setSmoCode(event.target.value)} placeholder="81008" />
+          <Label htmlFor="smo">Оставить ИД СМО</Label>
+          <Input id="smo" value={smoCode} onChange={(event) => setSmoCode(event.target.value)} placeholder="код из F002" />
+          <p className="text-xs text-muted-foreground">Колонка файла «ИД СМО». Это не ОКАТО и не код МО.</p>
         </div>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <Button type="submit" disabled={pending || items.some((item) => item.status === "processing")}>
@@ -187,7 +197,7 @@ function Pulls() {
           .map((item) => (
             <li key={item.id} className="rounded-lg border px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{item.dt?.slice(0, 10)}</span>
+                <span className="font-medium">{reportLabel(item.dt)}</span>
                 <span>{statusLabel(item.status)}</span>
                 <span className="text-muted-foreground">{describeCriteria(asCriteria(item.criteria))}</span>
                 <span>
@@ -222,7 +232,7 @@ function JobCard({
         <h2 className="text-base font-medium">
           {item.status === "processing" ? "Сейчас считается" : item.hasOpToken ? "Задание в ФЕРЗЛ ещё может идти" : "Опрос остановлен"}
         </h2>
-        <span className="text-sm text-muted-foreground">{item.dt?.slice(0, 10)}</span>
+        <span className="text-sm text-muted-foreground">{reportLabel(item.dt)}</span>
       </div>
       <p className="text-sm">{describeCriteria(asCriteria(item.criteria))}</p>
       <p className="text-sm text-muted-foreground">
@@ -265,6 +275,21 @@ function clock(value: string | null | undefined): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function reportLabel(dt: string | null | undefined): string {
+  const iso = dt?.slice(0, 10) ?? "";
+  if (!/^\d{4}-\d{2}-01$/.test(iso)) return iso;
+  return `период ${periodBefore(iso)}`;
+}
+
+function monthHint(month: string): string {
+  try {
+    const dt = snapshotForMonth(month);
+    return `В ФЕРЗЛ уйдёт ${dt}. В файле период ${periodBefore(dt)}.`;
+  } catch {
+    return "Месяц в виде 2026-10: это октябрь, не дата снимка.";
+  }
 }
 
 function isOpenJob(item: Pull): boolean {

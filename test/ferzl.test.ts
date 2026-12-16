@@ -3,7 +3,7 @@ import test from "node:test";
 import { zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
 import { errorChain, explainNetwork, showcaseCalls } from "../src/lib/ferzl/client";
-import { describeCriteria, keepShowcaseRow, matchesCriteria, periodBefore, remoteCriteria, showcaseCriteria } from "../src/lib/domain";
+import { describeCriteria, keepShowcaseRow, matchesCriteria, periodBefore, remoteCriteria, showcaseCriteria, snapshotForMonth } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
 import { hashPassword, verifyPassword } from "../src/lib/passwords";
@@ -70,6 +70,9 @@ test("витрина ТФОМС идёт туда же, куда карточк�
 
 test("витрина за март запрашивается первым апреля", () => {
   assert.equal(periodBefore("2023-04-01"), "03.2023");
+  assert.equal(snapshotForMonth("2026-10"), "2026-11-01");
+  assert.equal(periodBefore(snapshotForMonth("2026-10")), "10.2026");
+  assert.equal(snapshotForMonth("2026-12"), "2027-01-01");
 });
 
 test("карточка задания называет ОКАТО и код МО отдельно", () => {

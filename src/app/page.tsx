@@ -5,7 +5,7 @@ import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AREA_TYPES, ATTACH_METHODS, SHOWCASE_SLICES, showcaseCriteria, type ShowcaseSlice } from "@/lib/domain";
+import { AREA_TYPES, ATTACH_METHODS, periodBefore, SHOWCASE_SLICES, showcaseCriteria, snapshotForMonth, type ShowcaseSlice } from "@/lib/domain";
 
 type Row = {
   id: string;
@@ -63,7 +63,7 @@ function Showcase() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
-  const [dt, setDt] = useState("2026-12-01");
+  const [month, setMonth] = useState("2026-10");
   const [territory, setTerritory] = useState("71100");
   const [slice, setSlice] = useState<ShowcaseSlice>("own-mo");
   const [moCode, setMoCode] = useState("");
@@ -152,8 +152,15 @@ function Showcase() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setPending(true);
     setError("");
+    let dt: string;
+    try {
+      dt = snapshotForMonth(month);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Месяц указан неверно.");
+      return;
+    }
+    setPending(true);
     const criteria = showcaseCriteria(slice, territory, moCode, smoCode);
     const response = await fetch("/api/pulls", {
       method: "POST",
@@ -250,9 +257,18 @@ function Showcase() {
       </form>
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
         <div className="space-y-1.5">
-          <Label htmlFor="dt">Дата витрины</Label>
-          <Input id="dt" value={dt} onChange={(event) => setDt(event.target.value)} />
-          <p className="text-xs text-muted-foreground">Первое число следующего месяца. Октябрь 2026 — это 2026-11-01.</p>
+          <Label htmlFor="month">Сведения за месяц</Label>
+          <Input id="month" value={month} onChange={(event) => setMonth(event.target.value)} placeholder="2026-10" />
+          <p className="text-xs text-muted-foreground">
+            {(() => {
+              try {
+                const dt = snapshotForMonth(month);
+                return `В ФЕРЗЛ уйдёт ${dt}. В файле период ${periodBefore(dt)}.`;
+              } catch {
+                return "Месяц в виде 2026-10.";
+              }
+            })()}
+          </p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="territory">ОКАТО территории</Label>

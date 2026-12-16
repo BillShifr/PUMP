@@ -76,6 +76,26 @@ export function assertSnapshotDate(dt: string): string {
   return dt;
 }
 
+export function snapshotForMonth(month: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(month.trim());
+  if (!match) {
+    throw new Error(
+      "Месяц сведений указывается как 2026-10. Это октябрь: в ФЕРЗЛ уйдёт 2026-11-01, в файле период будет 10.2026.",
+    );
+  }
+  const monthNum = Number(match[2]);
+  if (monthNum < 1 || monthNum > 12) {
+    throw new Error("Месяц должен быть от 01 до 12.");
+  }
+  let year = Number(match[1]);
+  let next = monthNum + 1;
+  if (next === 13) {
+    next = 1;
+    year += 1;
+  }
+  return `${year}-${String(next).padStart(2, "0")}-01`;
+}
+
 export function periodBefore(dt: string): string {
   const [yearText, monthText] = dt.split("-");
   let year = Number(yearText);
