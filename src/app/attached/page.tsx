@@ -83,7 +83,7 @@ function AttachedList() {
       >
         <Input
           className="max-w-xs"
-          placeholder="ЕНП, СМО или отделение"
+          placeholder="ЕНП, код МО, код СМО"
           value={q}
           onChange={(event) => setQ(event.target.value)}
         />

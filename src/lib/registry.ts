@@ -2,9 +2,11 @@ import { appConfig } from "./config";
 import { ensureDb, one, query } from "./db";
 import {
   assertSnapshotDate,
+  keepShowcaseRow,
   normalizeCriteria,
   periodBefore,
   periodToDate,
+  remoteCriteria,
   type Criterion,
 } from "./domain";
 import { HttpError } from "./guard";
@@ -427,17 +429,23 @@ async function runPull(
     if (mode === "mock") {
       rows = mockShowcase(dt, criteria);
     } else {
-      opToken = await startAttachView(externalRequestId, dt, criteria);
+      const remote = remoteCriteria(criteria);
+      if (remote.length === 0) {
+        throw new Error(
+          "В ФЕРЗЛ уходит только ОКАТО территории ТФОМС, для ХМАО это 71100. Код МО и код СМО отбираются из готового файла.",
+        );
+      }
+      opToken = await startAttachView(externalRequestId, dt, remote);
       await query("UPDATE pulls SET op_token = $2 WHERE id = $1", [id, opToken]);
       const polled = await pollAttachView(externalRequestId, opToken);
       if (polled.status !== "COMPLETED" || !polled.csv) {
         await query(
           "UPDATE pulls SET status = 'processing', error_message = $2 WHERE id = $1",
-          [id, polled.error || `Статус витрины: ${polled.status}`],
+          [id, polled.error || `ФЕРЗЛ собирает файл: ${polled.status}`],
         );
         return (await pullById(user, id))!;
       }
-      rows = parseShowcaseCsv(polled.csv);
+      rows = parseShowcaseCsv(polled.csv).filter((row) => keepShowcaseRow(row, criteria));
     }
     await saveShowcase(user.organizationId, id, rows);
     const persons = await fillPersons(
@@ -494,6 +502,7 @@ export async function continuePull(
     status: string;
     mode: string;
     dt: string;
+    criteria: unknown;
   }>("SELECT * FROM pulls WHERE id = $1 AND organization_id = $2", [id, user.organizationId]);
   if (!pull) throw new HttpError(404, "Выгрузка не найдена.");
   if (pull.status !== "processing" || pull.mode !== "live" || !pull.op_token) {
@@ -509,7 +518,8 @@ export async function continuePull(
       ]);
       return (await pullById(user, id))!;
     }
-    const rows = parseShowcaseCsv(polled.csv);
+    const saved = normalizeCriteria(pull.criteria);
+    const rows = parseShowcaseCsv(polled.csv).filter((row) => keepShowcaseRow(row, saved));
     await saveShowcase(user.organizationId, id, rows);
     const persons = await fillPersons(
       user.organizationId,
@@ -722,7 +732,7 @@ export async function listAttached(
     AND ($2::date IS NULL OR a.period_date = $2::date)
     AND ($3::text IS NULL OR a.area_type = $3)
     AND ($4::text IS NULL OR a.attach_method = $4)
-    AND ($5 = '%%' OR a.enp ILIKE $5 OR a.smo_name ILIKE $5 OR a.dep_kind ILIKE $5 OR p.surname ILIKE $5)
+    AND ($5 = '%%' OR a.enp ILIKE $5 OR a.smo_name ILIKE $5 OR a.smo_code ILIKE $5 OR a.mo_code ILIKE $5 OR a.dep_kind ILIKE $5 OR p.surname ILIKE $5)
     AND ($6::uuid IS NULL OR a.pull_id = $6::uuid)`;
   const rows = await query(
     `SELECT a.*, p.surname AS person_surname, p.first_name AS person_first_name, p.patronymic AS person_patronymic

@@ -5,7 +5,7 @@ import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AREA_TYPES, ATTACH_METHODS } from "@/lib/domain";
+import { AREA_TYPES, ATTACH_METHODS, SHOWCASE_SLICES, showcaseCriteria, type ShowcaseSlice } from "@/lib/domain";
 
 type Row = {
   id: string;
@@ -64,8 +64,10 @@ function Showcase() {
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
   const [dt, setDt] = useState("2026-12-01");
-  const [okato, setOkato] = useState("");
-  const [okatoOp, setOkatoOp] = useState<"eq" | "ne">("eq");
+  const [territory, setTerritory] = useState("71100");
+  const [slice, setSlice] = useState<ShowcaseSlice>("own-mo");
+  const [moCode, setMoCode] = useState("");
+  const [smoCode, setSmoCode] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [pending, setPending] = useState(false);
@@ -152,8 +154,7 @@ function Showcase() {
     event.preventDefault();
     setPending(true);
     setError("");
-    const criteria = [];
-    if (okato.trim()) criteria.push({ field: "smo_okato", op: okatoOp, value: okato.trim() });
+    const criteria = showcaseCriteria(slice, territory, moCode, smoCode);
     const response = await fetch("/api/pulls", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -166,7 +167,7 @@ function Showcase() {
       return;
     }
     if (body.status === "processing") {
-      setError("ФЕРЗЛ ещё считает витрину. Повторите «Стянуть» через несколько секунд.");
+      setError("ФЕРЗЛ собирает файл. Это не отказ. На странице «Выгрузка» результат запрашивается сам, повторно «Стянуть» не нужно.");
       return;
     }
     setScope(body.id);
@@ -254,21 +255,32 @@ function Showcase() {
           <p className="text-xs text-muted-foreground">Первое число следующего месяца. Октябрь 2026 — это 2026-11-01.</p>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="okato">ОКАТО СМО</Label>
-          <Input id="okato" value={okato} onChange={(event) => setOkato(event.target.value)} placeholder="71100" />
-          <p className="text-xs text-muted-foreground">Обязательный критерий схемы ТФОМС. Для Югры обычно 71100.</p>
+          <Label htmlFor="territory">ОКАТО территории</Label>
+          <Input id="territory" value={territory} onChange={(event) => setTerritory(event.target.value)} />
+          <p className="text-xs text-muted-foreground">Для ХМАО 71100. Код МО и код СМО сюда не подходят.</p>
+        </div>
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="slice">Срез</Label>
+          <select
+            id="slice"
+            className="h-8 w-full rounded-lg border bg-transparent px-2 text-sm"
+            value={slice}
+            onChange={(event) => setSlice(event.target.value as ShowcaseSlice)}
+          >
+            {Object.entries(SHOWCASE_SLICES).map(([code, label]) => (
+              <option key={code} value={code}>
+                {label}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="op">Сравнение</Label>
-          <select
-            id="op"
-            className="h-8 w-full rounded-lg border bg-transparent px-2 text-sm"
-            value={okatoOp}
-            onChange={(event) => setOkatoOp(event.target.value as "eq" | "ne")}
-          >
-            <option value="eq">Равно — своя территория</option>
-            <option value="ne">Не равно — чужая территория</option>
-          </select>
+          <Label htmlFor="mo">Оставить код МО</Label>
+          <Input id="mo" value={moCode} onChange={(event) => setMoCode(event.target.value)} placeholder="810126" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="smo">Оставить код СМО</Label>
+          <Input id="smo" value={smoCode} onChange={(event) => setSmoCode(event.target.value)} placeholder="81008" />
         </div>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <Button type="submit" disabled={pending}>

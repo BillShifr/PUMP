@@ -3,7 +3,7 @@ import test from "node:test";
 import { zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
 import { errorChain, showcaseCalls } from "../src/lib/ferzl/client";
-import { matchesCriteria, periodBefore } from "../src/lib/domain";
+import { keepShowcaseRow, matchesCriteria, periodBefore, remoteCriteria, showcaseCriteria } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
 import { hashPassword, verifyPassword } from "../src/lib/passwords";
@@ -65,6 +65,13 @@ test("витрина ТФОМС идёт туда же, куда карточк�
 
 test("витрина за март запрашивается первым апреля", () => {
   assert.equal(periodBefore("2023-04-01"), "03.2023");
+});
+
+test("код МО не уходит в ФЕРЗЛ как ОКАТО", () => {
+  const criteria = showcaseCriteria("own-mo", "71100", "810126", "81008");
+  assert.deepEqual(remoteCriteria(criteria), [{ field: "mo_okato", op: "eq", value: "71100" }]);
+  assert.equal(keepShowcaseRow({ moCode: "810126", smoCode: "81008" }, criteria), true);
+  assert.equal(keepShowcaseRow({ moCode: "860001", smoCode: "81008" }, criteria), false);
 });
 
 test("критерии одного поля складываются через или, разные поля через и", () => {

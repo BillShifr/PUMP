@@ -5,6 +5,7 @@ import { Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SHOWCASE_SLICES, showcaseCriteria, type ShowcaseSlice } from "@/lib/domain";
 
 type Pull = {
   id: string;
@@ -27,8 +28,10 @@ export default function PullsPage() {
 
 function Pulls() {
   const [dt, setDt] = useState("2026-12-01");
-  const [okato, setOkato] = useState("");
-  const [okatoOp, setOkatoOp] = useState<"eq" | "ne">("eq");
+  const [territory, setTerritory] = useState("71100");
+  const [slice, setSlice] = useState<ShowcaseSlice>("own-mo");
+  const [moCode, setMoCode] = useState("");
+  const [smoCode, setSmoCode] = useState("");
   const [items, setItems] = useState<Pull[]>([]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -52,12 +55,22 @@ function Pulls() {
     };
   }, []);
 
+  useEffect(() => {
+    const waiting = items.filter((item) => item.status === "processing");
+    if (waiting.length === 0) return;
+    const timer = setInterval(() => {
+      for (const item of waiting) {
+        void fetch(`/api/pulls/${item.id}/poll`, { method: "POST" }).then(() => refresh());
+      }
+    }, 20_000);
+    return () => clearInterval(timer);
+  }, [items]);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
     setError("");
-    const criteria = [];
-    if (okato.trim()) criteria.push({ field: "smo_okato", op: okatoOp, value: okato.trim() });
+    const criteria = showcaseCriteria(slice, territory, moCode, smoCode);
     const response = await fetch("/api/pulls", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -102,9 +115,9 @@ function Pulls() {
       <div>
         <h1 className="text-2xl font-medium">Выгрузка витрины</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Метод getViewDataAttachStart, затем getViewDataAttachPoll. В dt ставят первое число месяца,
-          следующего за нужным: сведения за ноябрь запрашивают датой 2026-12-01. Одинаковые поля
-          критериев объединяются через «или», разные — через «и».
+          ФЕРЗЛ принимает только ОКАТО территории ТФОМС. Для ХМАО это 71100. Код МО 810126 и код СМО 81008
+          в запрос не ставятся: они отбираются из готового файла. Дата 2026-09-01 — это витрина на 1 сентября,
+          сведения за август. Статус PROCESSING значит, что файл ещё собирается.
         </p>
       </div>
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
@@ -113,21 +126,31 @@ function Pulls() {
           <Input id="dt" value={dt} onChange={(event) => setDt(event.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="okato">ОКАТО СМО, smo_okato</Label>
-          <Input id="okato" value={okato} onChange={(event) => setOkato(event.target.value)} placeholder="71100" />
-          <p className="text-xs text-muted-foreground">Схема ТФОМС не принимает профиль. Нужен ОКАТО, код МО или код СМО.</p>
+          <Label htmlFor="territory">ОКАТО территории</Label>
+          <Input id="territory" value={territory} onChange={(event) => setTerritory(event.target.value)} placeholder="71100" />
+        </div>
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="slice">Срез витрины</Label>
+          <select
+            id="slice"
+            className="h-8 w-full rounded-lg border bg-transparent px-2 text-sm"
+            value={slice}
+            onChange={(event) => setSlice(event.target.value as ShowcaseSlice)}
+          >
+            {Object.entries(SHOWCASE_SLICES).map(([code, label]) => (
+              <option key={code} value={code}>
+                {label}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="op">Сравнение ОКАТО</Label>
-          <select
-            id="op"
-            className="h-8 w-full rounded-lg border bg-transparent px-2 text-sm"
-            value={okatoOp}
-            onChange={(event) => setOkatoOp(event.target.value as "eq" | "ne")}
-          >
-            <option value="eq">Равно — застрахованы на этой территории</option>
-            <option value="ne">Не равно — застрахованы на чужой территории</option>
-          </select>
+          <Label htmlFor="mo">Оставить код МО</Label>
+          <Input id="mo" value={moCode} onChange={(event) => setMoCode(event.target.value)} placeholder="810126" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="smo">Оставить код СМО</Label>
+          <Input id="smo" value={smoCode} onChange={(event) => setSmoCode(event.target.value)} placeholder="81008" />
         </div>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <Button type="submit" disabled={pending}>
@@ -156,7 +179,11 @@ function Pulls() {
                 </Button>
               ) : null}
             </div>
-            {item.error ? <p className="mt-1 text-destructive">{item.error}</p> : null}
+            {item.status === "processing" ? (
+              <p className="mt-1 text-muted-foreground">ФЕРЗЛ собирает файл. Это не отказ. Страница сама спросит результат.</p>
+            ) : item.error ? (
+              <p className="mt-1 text-destructive">{item.error}</p>
+            ) : null}
           </li>
         ))}
       </ul>

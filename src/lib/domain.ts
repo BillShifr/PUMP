@@ -26,6 +26,8 @@ export const GENDERS: Record<string, string> = {
 
 export const CRITERIA_FIELDS = [
   "smo_okato",
+  "mo_okato",
+  "mo_code",
   "smo",
   "mo_f_id",
   "mo_dep_id",
@@ -33,6 +35,16 @@ export const CRITERIA_FIELDS = [
   "attach_method",
   "area_id",
 ] as const;
+
+export const SHOWCASE_SLICES = {
+  "own-insured": "Свои застрахованные",
+  "own-mo": "Прикрепления к своим МО",
+  "own-both": "Свои застрахованные в своих МО",
+  "own-away": "Свои застрахованные в чужих МО",
+  "foreign-here": "Чужие застрахованные в своих МО",
+} as const;
+
+export type ShowcaseSlice = keyof typeof SHOWCASE_SLICES;
 
 export type CriteriaField = (typeof CRITERIA_FIELDS)[number];
 
@@ -110,13 +122,49 @@ export function normalizeCriteria(input: unknown): Criterion[] {
     const row = item as Record<string, unknown>;
     const field = String(row.field ?? "");
     if (!CRITERIA_FIELDS.includes(field as CriteriaField)) {
-      throw new Error(`Поле критерия «${field}» витрина МО не принимает.`);
+      throw new Error(`Поле критерия «${field}» схема ТФОМС не принимает.`);
     }
     const op = row.op === "ne" || row.op === 1 || row.op === "1" ? "ne" : "eq";
     const value = String(row.value ?? "").trim();
     if (!value) throw new Error(`У критерия «${field}» пустое значение.`);
     return { field: field as CriteriaField, op, value };
   });
+}
+
+export function showcaseCriteria(
+  slice: ShowcaseSlice,
+  territory: string,
+  moCode: string,
+  smoCode: string,
+): Criterion[] {
+  const terr = territory.trim();
+  const criteria: Criterion[] = [];
+  const ownInsured = slice === "own-insured" || slice === "own-both" || slice === "own-away";
+  const foreignInsured = slice === "foreign-here";
+  const ownMo = slice === "own-mo" || slice === "own-both" || slice === "foreign-here";
+  const foreignMo = slice === "own-away";
+  if (ownInsured) criteria.push({ field: "smo_okato", op: "eq", value: terr });
+  if (foreignInsured) criteria.push({ field: "smo_okato", op: "ne", value: terr });
+  if (ownMo) criteria.push({ field: "mo_okato", op: "eq", value: terr });
+  if (foreignMo) criteria.push({ field: "mo_okato", op: "ne", value: terr });
+  if (moCode.trim()) criteria.push({ field: "mo_code", op: "eq", value: moCode.trim() });
+  if (smoCode.trim()) criteria.push({ field: "smo", op: "eq", value: smoCode.trim() });
+  return criteria;
+}
+
+export function remoteCriteria(criteria: Criterion[]): Criterion[] {
+  return criteria.filter((item) => item.field === "smo_okato" || item.field === "mo_okato");
+}
+
+export function keepShowcaseRow(
+  row: { moCode: string; smoCode: string },
+  criteria: Criterion[],
+): boolean {
+  const mo = criteria.filter((item) => item.field === "mo_code");
+  const smo = criteria.filter((item) => item.field === "smo");
+  if (mo.length > 0 && !mo.some((item) => item.value === row.moCode)) return false;
+  if (smo.length > 0 && !smo.some((item) => item.value === row.smoCode)) return false;
+  return true;
 }
 
 export function matchesCriteria(
