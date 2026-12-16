@@ -267,33 +267,20 @@ async function postSoap(
   return { xml: xmlText, parts };
 }
 
-function showcaseVersions(_config: AppConfig): string[] {
-  // Приложение 3.2.3: вызов методов МО, пример версии 24.3.3.
-  // 26.2.3 в оглавлении — каталог файлов WSDL, не адрес метода.
-  // 24.1.2 — карточка ТФОМС из рабочего клиента, не витрина.
-  return ["24.3.3"];
-}
-
 function wsdlCandidates(config: AppConfig, service: string): string[] {
   const host = moHost(config.contour);
-  const urls: string[] = [];
-  for (const version of showcaseVersions(config)) {
-    urls.push(`${host}/erzl/api/mo/ws/${version}/${service}?wsdl`);
-    urls.push(`${host}/erzl/api/mo/ws/${version}/wsdl/${service}.wsdl`);
-    urls.push(`${host}/erzl/api/ws/${version}/wsdl/${service}.wsdl`);
-  }
-  return urls;
+  // В описании веб-сервисов МО: актуальная версия вызова — 26.2.2.
+  // Файл схемы витрины лежит в каталоге /api/ws/26.2.3/wsdl/.
+  return [
+    `${host}/erzl/api/mo/ws/26.2.2/wsdl/${service}.wsdl`,
+    `${host}/erzl/api/mo/ws/26.2.2/${service}?wsdl`,
+    `${host}/erzl/api/ws/26.2.3/wsdl/${service}.wsdl`,
+  ];
 }
 
 export function endpointFromWsdl(url: string, service: string): string {
-  const clean = url.split("?")[0];
-  const version = clean.match(/\/(\d+\.\d+(?:\.\d+)?)\//);
-  const origin = new URL(clean).origin;
-  if (version) return `${origin}/erzl/api/mo/ws/${version[1]}/${service}`;
-  if (clean.endsWith(`/wsdl/${service}.wsdl`)) {
-    return clean.replace(`/wsdl/${service}.wsdl`, `/${service}`);
-  }
-  return clean;
+  const origin = new URL(url.split("?")[0]).origin;
+  return `${origin}/erzl/api/mo/ws/26.2.2/${service}`;
 }
 
 export async function serviceNamespace(

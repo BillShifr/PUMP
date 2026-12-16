@@ -45,7 +45,7 @@ test("описание витрины из каталога wsdl вызывае�
       "https://ferzl.ffoms.gov.ru/erzl/api/ws/26.2.3/wsdl/mpiAsyncOperationsServiceWs.wsdl",
       "mpiAsyncOperationsServiceWs",
     ),
-    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.3/mpiAsyncOperationsServiceWs",
+    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/mpiAsyncOperationsServiceWs",
   );
 });
 
