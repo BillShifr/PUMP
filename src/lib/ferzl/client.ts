@@ -267,8 +267,11 @@ async function postSoap(
   return { xml: xmlText, parts };
 }
 
-function showcaseVersions(config: AppConfig): string[] {
-  return [...new Set([config.apiVersion, "26.2.3", "24.3.3", "24.2.6"].filter(Boolean))];
+function showcaseVersions(_config: AppConfig): string[] {
+  // Приложение 3.2.3: вызов методов МО, пример версии 24.3.3.
+  // 26.2.3 в оглавлении — каталог файлов WSDL, не адрес метода.
+  // 24.1.2 — карточка ТФОМС из рабочего клиента, не витрина.
+  return ["24.3.3"];
 }
 
 function wsdlCandidates(config: AppConfig, service: string): string[] {
