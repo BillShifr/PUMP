@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync } from "fflate";
 import { iamTokenUrl, moServiceUrl, personServiceUrl } from "../src/lib/config";
+import { endpointFromWsdl } from "../src/lib/ferzl/client";
 import { matchesCriteria, periodBefore } from "../src/lib/domain";
 import { csvTextFromPayload, parseShowcaseCsv, showcaseToCsv } from "../src/lib/ferzl/csv";
 import { mockShowcase } from "../src/lib/ferzl/fixture";
@@ -36,6 +37,16 @@ test("адрес витрины остаётся ferzl.ffoms.gov.ru, карто�
   } finally {
     delete process.env.FERZL_SOAP_HOST;
   }
+});
+
+test("описание витрины из каталога wsdl вызывает метод МО", () => {
+  assert.equal(
+    endpointFromWsdl(
+      "https://ferzl.ffoms.gov.ru/erzl/api/ws/26.2.3/wsdl/mpiAsyncOperationsServiceWs.wsdl",
+      "mpiAsyncOperationsServiceWs",
+    ),
+    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.3/mpiAsyncOperationsServiceWs",
+  );
 });
 
 test("витрина за март запрашивается первым апреля", () => {

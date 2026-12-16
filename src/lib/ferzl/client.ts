@@ -260,7 +260,7 @@ async function postSoap(
     ? new TextDecoder().decode(parts[0].body)
     : new TextDecoder().decode(buffer);
   if (!response.ok) {
-    throw new HttpError(502, soapFault(xmlText) || `ФЕРЗЛ ответил HTTP ${response.status}`);
+    throw new HttpError(502, soapFault(xmlText) || `ФЕРЗЛ ответил HTTP ${response.status} на ${url}`);
   }
   const fault = soapFault(xmlText);
   if (/fault/i.test(xmlText) && fault) throw new HttpError(502, fault);
@@ -282,8 +282,11 @@ function wsdlCandidates(config: AppConfig, service: string): string[] {
   return urls;
 }
 
-function endpointFromWsdl(url: string, service: string): string {
+export function endpointFromWsdl(url: string, service: string): string {
   const clean = url.split("?")[0];
+  const version = clean.match(/\/(\d+\.\d+(?:\.\d+)?)\//);
+  const origin = new URL(clean).origin;
+  if (version) return `${origin}/erzl/api/mo/ws/${version[1]}/${service}`;
   if (clean.endsWith(`/wsdl/${service}.wsdl`)) {
     return clean.replace(`/wsdl/${service}.wsdl`, `/${service}`);
   }
