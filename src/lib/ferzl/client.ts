@@ -284,28 +284,13 @@ async function postSoap(
 
 const SHOWCASE_SERVICE = "mpiAsyncOperationsServiceWs";
 
-export function showcaseCalls(cardOrigin: string, moOrigin: string): Array<{ endpoint: string; namespace: string }> {
-  const versions = ["24.1.2", "26.2.2", "24.3.3", "26.2.3"];
-  const service = SHOWCASE_SERVICE;
-  const calls: Array<{ endpoint: string; namespace: string }> = [];
-  for (const version of versions) {
-    const namespace = `http://ffoms.ru/types/${version}/mpiAsyncOperationsSchema`;
-    for (const origin of [cardOrigin, moOrigin]) {
-      calls.push({
-        endpoint: `${origin}/erzl/api/mo/ws/${version}/wsdl/${service}`,
-        namespace,
-      });
-      calls.push({
-        endpoint: `${origin}/erzl/api/mo/ws/${version}/${service}`,
-        namespace,
-      });
-    }
-    calls.push({
-      endpoint: `${cardOrigin}/erzl/api/t-foms/integration/ws/${version}/wsdl/${service}`,
-      namespace,
-    });
-  }
-  return calls;
+export function showcaseCalls(_cardOrigin: string, moOrigin: string): Array<{ endpoint: string; namespace: string }> {
+  return [
+    {
+      endpoint: `${moOrigin}/erzl/api/mo/ws/26.2.2/${SHOWCASE_SERVICE}`,
+      namespace: "http://ffoms.ru/types/26.2.2/mpiAsyncOperationsSchema",
+    },
+  ];
 }
 
 async function postShowcase(
@@ -341,7 +326,8 @@ async function postShowcase(
     namespaceCache = call.namespace;
     endpointCache = call.endpoint;
     if (!response.ok) {
-      throw new HttpError(502, soapFault(xmlText) || `ФЕРЗЛ ответил HTTP ${response.status} на ${call.endpoint}`);
+      const detail = soapFault(xmlText) || xmlText.replace(/\s+/g, " ").slice(0, 300);
+      throw new HttpError(502, `ФЕРЗЛ ответил HTTP ${response.status} на ${call.endpoint}. ${detail}`);
     }
     const fault = soapFault(xmlText);
     if (/fault/i.test(xmlText) && fault) throw new HttpError(502, fault);

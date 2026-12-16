@@ -39,19 +39,17 @@ test("адрес витрины остаётся ferzl.ffoms.gov.ru, карто�
   }
 });
 
-test("витрина сначала идёт на базу из рабочего клиента и версию 24.1.2", () => {
+test("витрина идёт на адрес, который с токеном ответил 500, а не 404", () => {
   const calls = showcaseCalls(
     "https://client-iam.prod.pd20.foms.gtp",
     "https://ferzl.ffoms.gov.ru",
   );
+  assert.equal(calls.length, 1);
   assert.equal(
     calls[0].endpoint,
-    "https://client-iam.prod.pd20.foms.gtp/erzl/api/mo/ws/24.1.2/wsdl/mpiAsyncOperationsServiceWs",
+    "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/mpiAsyncOperationsServiceWs",
   );
-  assert.equal(calls[0].namespace, "http://ffoms.ru/types/24.1.2/mpiAsyncOperationsSchema");
-  assert.ok(calls.some((call) => call.endpoint.includes("t-foms/integration/ws/24.1.2/wsdl")));
-  assert.ok(calls.some((call) => call.endpoint.includes("/mo/ws/26.2.2/")));
-  assert.ok(calls.length > 8);
+  assert.equal(calls[0].namespace, "http://ffoms.ru/types/26.2.2/mpiAsyncOperationsSchema");
 });
 
 test("витрина за март запрашивается первым апреля", () => {
