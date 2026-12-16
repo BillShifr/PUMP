@@ -16,6 +16,7 @@ import {
   buildTfomsPersonData,
   localText,
   parseMultipart,
+  soapPart,
   parsePersonCard,
   showcaseFromSoap,
   soapFault,
@@ -376,9 +377,16 @@ async function postShowcase(
     }
     const buffer = new Uint8Array(await response.arrayBuffer());
     const type = response.headers.get("content-type") ?? "";
-    const parts = type.includes("multipart/") ? parseMultipart(buffer, type) : [];
-    const xmlText = parts.length
-      ? new TextDecoder().decode(parts[0].body)
+    const parts = parseMultipart(buffer, type);
+    const xmlSource = soapPart(parts);
+    if (/multipart/i.test(type) && parts.length === 0) {
+      throw new HttpError(
+        502,
+        `ФЕРЗЛ прислал вложение, но части не разобраны. Content-Type: ${type.slice(0, 240)}`,
+      );
+    }
+    const xmlText = xmlSource
+      ? new TextDecoder().decode(xmlSource.body)
       : new TextDecoder().decode(buffer);
     if (response.status === 404) {
       failures.push(`404 ${call.endpoint} ${briefBody(xmlText)}`);

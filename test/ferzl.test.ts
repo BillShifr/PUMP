@@ -11,6 +11,7 @@ import { rejectCrossSite } from "../src/lib/guard";
 import {
   buildAttachStart,
   contentBytes,
+  parseMultipart,
   buildTfomsPersonData,
   localText,
   parsePersonCard,
@@ -67,6 +68,30 @@ test("витрина ТФОМС идёт туда же, куда карточк�
     calls.at(-1)?.endpoint,
     "https://ferzl.ffoms.gov.ru/erzl/api/mo/ws/26.2.2/mpiAsyncOperationsServiceWs",
   );
+});
+
+test("MTOM с переносами LF и type перед boundary разбирается на две части", () => {
+  const boundary = "99307e29-19a8-4d7d-9635-94441769171f";
+  const body = [
+    `--${boundary}`,
+    "Content-Type: application/xop+xml",
+    "Content-ID: <root>",
+    "",
+    `<xop:Include href="cid:${boundary}%40ffoms.ru"/>`,
+    `--${boundary}`,
+    `Content-ID: <${boundary}@ffoms.ru>`,
+    "Content-Type: application/zip",
+    "",
+    "PK\u0003\u0004",
+    `--${boundary}--`,
+    "",
+  ].join("\n");
+  const type = `Multipart/Related; type="application/xop+xml"; boundary="${boundary}"; start="<root>"`;
+  const parts = parseMultipart(Uint8Array.from(body, (char) => char.charCodeAt(0)), type);
+  assert.equal(parts.length, 2);
+  const xml = new TextDecoder().decode(parts[0].body);
+  const bytes = contentBytes(xml, parts);
+  assert.equal(bytes?.[0], 0x50);
 });
 
 test("MTOM находит архив, когда @ в ссылке записан как %40", () => {

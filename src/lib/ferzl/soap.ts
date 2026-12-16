@@ -208,24 +208,48 @@ export function targetNamespace(wsdl: string): string {
 
 export type MimePart = { headers: string; body: Uint8Array };
 
+function headerEnd(text: string): { at: number; length: number } | null {
+  const crlf = text.indexOf("\r\n\r\n");
+  const lf = text.indexOf("\n\n");
+  if (crlf < 0 && lf < 0) return null;
+  if (crlf >= 0 && (lf < 0 || crlf <= lf)) return { at: crlf, length: 4 };
+  return { at: lf, length: 2 };
+}
+
+function boundaryOf(contentType: string, bytes: Uint8Array): string | null {
+  const named = /boundary\s*=\s*"?([^";\s]+)"?/i.exec(contentType);
+  if (named) return named[1];
+  const head = new TextDecoder("latin1").decode(bytes.slice(0, 800));
+  const sniffed = /(?:^|\n)--([A-Za-z0-9'()+_,.:=?-]{8,})/.exec(head);
+  return sniffed ? sniffed[1] : null;
+}
+
 export function parseMultipart(bytes: Uint8Array, contentType: string): MimePart[] {
-  const boundaryMatch = /boundary="?([^";]+)"?/i.exec(contentType);
-  if (!boundaryMatch) return [];
-  const boundary = boundaryMatch[1];
+  const boundary = boundaryOf(contentType, bytes);
+  if (!boundary) return [];
   const text = new TextDecoder("latin1").decode(bytes);
+  if (!text.includes(`--${boundary}`)) return [];
   const chunks = text.split(`--${boundary}`).slice(1);
   const parts: MimePart[] = [];
   for (const chunk of chunks) {
     if (chunk.startsWith("--")) continue;
-    const trimmed = chunk.replace(/^\r\n/, "");
-    const splitAt = trimmed.indexOf("\r\n\r\n");
-    if (splitAt < 0) continue;
-    const headers = trimmed.slice(0, splitAt);
-    const raw = trimmed.slice(splitAt + 4).replace(/\r\n$/, "");
+    const trimmed = chunk.replace(/^\r?\n/, "");
+    const end = headerEnd(trimmed);
+    if (!end || !/content-|mime-version/i.test(trimmed.slice(0, end.at))) continue;
+    const headers = trimmed.slice(0, end.at);
+    const raw = trimmed.slice(end.at + end.length).replace(/\r?\n$/, "");
     const body = Uint8Array.from(raw, (char) => char.charCodeAt(0));
     parts.push({ headers, body });
   }
   return parts;
+}
+
+export function soapPart(parts: MimePart[]): MimePart | null {
+  return (
+    parts.find((part) => /xml|xop\+xml/i.test(part.headers)) ??
+    parts.find((part) => part.body[0] === 0x3c) ??
+    null
+  );
 }
 
 function cidToken(value: string): string {
