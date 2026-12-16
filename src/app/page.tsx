@@ -186,7 +186,7 @@ function Showcase() {
       <div>
         <h1 className="text-2xl font-medium">{overview?.organization.name ?? "Витрина прикрепления"}</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Токен запрашивается у промышленного PD20, не у тестового PD15. Карточка и витрина после входа идут на {pd20?.soapHost ?? "client-iam.prod.pd20.foms.gtp"}.
+          Токен запрашивается у промышленного PD20, не у тестового PD15. Карточка после входа идёт на {pd20?.soapHost ?? "client-iam.prod.pd20.foms.gtp"}, витрина — на https://ferzl.ffoms.gov.ru.
           Сейчас {pd20?.connected ? `есть токен PD20 для ${pd20.login}` : "живого токена нет: введите учётные данные ниже"}.
           В массиве {overview?.attached ?? total} прикреплений и {overview?.insured ?? "…"} карточек.
         </p>

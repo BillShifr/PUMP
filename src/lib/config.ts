@@ -63,18 +63,16 @@ export function personServiceUrl(contour: Contour, version: string): string {
   return `${host}/erzl/api/t-foms/integration/ws/${version}/wsdl/mpiPersonInfoServiceWs`;
 }
 
-export function moServiceUrl(
-  contour: Contour,
-  version: string,
-  service: string,
-): string {
-  const host = soapOrigin(
-    contour,
-    contour === "prod"
-      ? "https://ferzl.ffoms.gov.ru"
-      : "https://client-iam.gisoms-customer.test2.pd15.foms.mtp",
-  );
-  return `${host}/erzl/api/mo/ws/${version}/${service}`;
+export function moHost(contour: Contour): string {
+  const override = process.env.FERZL_MO_HOST?.trim().replace(/\/$/, "");
+  if (override) return override;
+  return contour === "prod"
+    ? "https://ferzl.ffoms.gov.ru"
+    : "https://client-iam.gisoms-customer.test2.pd15.foms.mtp";
+}
+
+export function moServiceUrl(contour: Contour, version: string, service: string): string {
+  return `${moHost(contour)}/erzl/api/mo/ws/${version}/${service}`;
 }
 
 export function liveCredentialsReady(config: AppConfig): boolean {

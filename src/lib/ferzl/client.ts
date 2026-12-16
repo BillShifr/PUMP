@@ -68,7 +68,6 @@ export function pd20Status() {
 }
 
 function moEndpoint(config: AppConfig, service: string): string {
-  if (sessionCreds) return `${PD20_SOAP}/erzl/api/mo/ws/${config.apiVersion}/${service}`;
   return moServiceUrl(config.contour, config.apiVersion, service);
 }
 
@@ -285,7 +284,7 @@ export async function serviceNamespace(config: AppConfig, service: string): Prom
   }
   throw new HttpError(
     502,
-    "Не удалось прочитать targetNamespace из WSDL. Задайте FERZL_SOAP_NS по WSDL вашей версии API.",
+    `Не удалось прочитать targetNamespace из WSDL ${endpoint}. Задайте FERZL_SOAP_NS, если описание сервиса открывается в браузере.`,
   );
 }
 

@@ -22,7 +22,7 @@ test("промышленный токен идёт на PD20, а не на PD15"
   assert.match(iamTokenUrl("int"), /pd15/);
 });
 
-test("FERZL_SOAP_HOST подменяет адреса карточки и витрины", () => {
+test("адрес витрины остаётся ferzl.ffoms.gov.ru, карточка может идти на client-iam", () => {
   process.env.FERZL_SOAP_HOST = "https://client-iam.prod.pd20.foms.gtp";
   try {
     assert.match(
@@ -31,7 +31,7 @@ test("FERZL_SOAP_HOST подменяет адреса карточки и вит
     );
     assert.match(
       moServiceUrl("prod", "24.1.2", "mpiAsyncOperationsServiceWs"),
-      /^https:\/\/client-iam\.prod\.pd20\.foms\.gtp\/erzl\/api\/mo\//,
+      /^https:\/\/ferzl\.ffoms\.gov\.ru\/erzl\/api\/mo\//,
     );
   } finally {
     delete process.env.FERZL_SOAP_HOST;
