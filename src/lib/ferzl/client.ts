@@ -302,19 +302,32 @@ async function requestAccess(config: AppConfig): Promise<string> {
     }
   }
   if (failedGrants >= 2) throw grantStopped();
-  try {
-    tokenState = await tokenRequest(config, {
-      grant_type: "password",
-      username: config.ptuzLogin,
-      password: config.ptuzPassword,
-    });
-    failedGrants = 0;
-    return tokenState.access;
-  } catch (error) {
-    noteGrantFailure(error);
-    if (error instanceof HttpError) throw error;
-    throw new HttpError(502, `PD20 не ответил: ${await explainNetwork(error)}`);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      tokenState = await tokenRequest(config, {
+        grant_type: "password",
+        username: config.ptuzLogin,
+        password: config.ptuzPassword,
+      });
+      failedGrants = 0;
+      return tokenState.access;
+    } catch (error) {
+      lastError = error;
+      noteGrantFailure(error);
+      if (error instanceof HttpError) throw error;
+      if (attempt === 0 && /ETIMEDOUT|ECONNRESET|ECONNREFUSED/i.test(errorChain(error))) continue;
+      break;
+    }
   }
+  const detail = errorChain(lastError);
+  if (/ETIMEDOUT|ECONNRESET|ECONNREFUSED/i.test(detail)) {
+    throw new HttpError(
+      502,
+      "Нет связи с сервером токена auth.ffoms.gov.ru, адрес 172.20.47.214:443. ViPNet не ответил. Задание в ФЕРЗЛ не менялось, файл не запрашивался.",
+    );
+  }
+  throw new HttpError(502, `Сервер токена не ответил: ${detail}`);
 }
 
 const SHOWCASE_SERVICE = "mpiAsyncOperationsServiceWs";

@@ -107,18 +107,18 @@ function Pulls() {
   async function act(id: string, action: "poll" | "stop" | "resume" | "dismiss") {
     setBusyId(id);
     setError("");
-    setNotes((current) => ({ ...current, [id]: "Запрос ушёл в ФЕРЗЛ. Ждём ответ, это может занять минуту." }));
+    setNotes((current) => ({ ...current, [id]: "Сначала берём токен, потом спрашиваем ФЕРЗЛ. Это может занять минуту." }));
     try {
       const response = await fetch(`/api/pulls/${id}/${action}`, { method: "POST" });
       const body = await response.json().catch(() => ({ error: "Ответ сервера не разобран." }));
-      if (!response.ok) {
-        setNotes((current) => ({ ...current, [id]: body.error ?? "Запрос не выполнился." }));
-      } else if (body.hasCsv || body.status === "completed") {
+      if (response.ok && (body.hasCsv || body.status === "completed")) {
         const rows = Number(body.rowCount ?? 0);
         setNotes((current) => ({
           ...current,
           [id]: rows > 0 ? `Файл готов, в реестре ${rows} строк. Скачайте его кнопкой ниже.` : "Файл готов. Скачайте CSV или архив кнопкой ниже.",
         }));
+      } else if (!response.ok || body.error) {
+        setNotes((current) => ({ ...current, [id]: body.error ?? "Запрос не выполнился." }));
       } else {
         setNotes((current) => ({
           ...current,

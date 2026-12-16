@@ -648,7 +648,15 @@ export async function continuePull(
       `UPDATE pulls
        SET status = 'processing', error_message = $2, ferzl_status = $3, checked_at = now(), finished_at = NULL
        WHERE id = $1`,
-      [id, message, /zip|literal|MTOM|архив/i.test(message) ? "файл пришёл, не прочитан" : "ошибка опроса"],
+      [
+        id,
+        message,
+        /zip|literal|MTOM|архив/i.test(message)
+          ? "файл пришёл, не прочитан"
+          : /ViPNet|сервером токена|ETIMEDOUT|ECONN/i.test(message)
+            ? "связи нет, ФЕРЗЛ не спрошен"
+            : "ошибка опроса",
+      ],
     );
   }
   return (await pullById(user, id))!;
